@@ -1,0 +1,63 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { Toaster } from 'sonner';
+import { TooltipProvider } from '@/components/ui/tooltip';
+import NotFound from '@/pages/not-found';
+import { Route, Switch, Router as WouterRouter } from 'wouter';
+import { useHashLocation } from 'wouter/use-hash-location';
+import { Layout } from '@/components/layout/Layout';
+
+// Pages
+import Home from '@/pages/Home';
+import Catalogo from '@/pages/Catalogo';
+import Jogadores from '@/pages/Jogadores';
+import Gerentes from '@/pages/Gerentes';
+import Analise from '@/pages/Analise';
+import Ficha from '@/pages/Ficha';
+import Formacoes from '@/pages/Formacoes';
+import Comparador from '@/pages/Comparador';
+import Dicionario from '@/pages/Dicionario';
+import Configuracoes from '@/pages/Configuracoes';
+
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      retry: 1,
+      refetchOnWindowFocus: false,
+    },
+  },
+});
+
+function Router() {
+  return (
+    <Layout>
+      <Switch>
+        <Route path="/" component={Home} />
+        <Route path="/catalogo" component={Catalogo} />
+        <Route path="/jogadores" component={Jogadores} />
+        <Route path="/gerentes" component={Gerentes} />
+        <Route path="/analise" component={Analise} />
+        <Route path="/ficha" component={Ficha} />
+        <Route path="/formacoes" component={Formacoes} />
+        <Route path="/comparador" component={Comparador} />
+        <Route path="/dicionario" component={Dicionario} />
+        <Route path="/configuracoes" component={Configuracoes} />
+        <Route component={NotFound} />
+      </Switch>
+    </Layout>
+  );
+}
+
+function App() {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <TooltipProvider>
+        <WouterRouter hook={useHashLocation}>
+          <Router />
+        </WouterRouter>
+        <Toaster theme="dark" position="top-right" />
+      </TooltipProvider>
+    </QueryClientProvider>
+  );
+}
+
+export default App;

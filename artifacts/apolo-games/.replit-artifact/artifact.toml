@@ -1,0 +1,27 @@
+kind = "web"
+previewPath = "/"
+title = "APOLO GAMES"
+version = "1.0.0"
+id = "artifacts/apolo-games"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 24211
+
+[services.development]
+run = "pnpm --filter @workspace/apolo-games run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/apolo-games", "run", "build" ]
+serve = "static"
+publicDir = "artifacts/apolo-games/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "24211"
+BASE_PATH = "/"
