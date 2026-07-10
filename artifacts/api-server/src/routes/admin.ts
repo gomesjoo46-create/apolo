@@ -290,6 +290,133 @@ router.delete("/admin/player-cards/:id", async (req, res): Promise<void> => {
   res.status(204).send();
 });
 
+// ── Estimated Base Card Generation ────────────────────────────────────────
+//
+// Tiers defined by club name (case-insensitive substring match, first match wins).
+// Each tier has an overall range [min, max] and position-based base stats.
+// All variation is deterministic — derived from player ID, no Math.random.
+
+const CLUB_TIERS: { names: string[]; ovMin: number; ovMax: number }[] = [
+  // Tier S — top licensed clubs
+  {
+    names: ["barcelona", "manchester united", "ac milan", "inter milan", "arsenal", "borussia dortmund", "atalanta"],
+    ovMin: 82, ovMax: 90,
+  },
+  // Tier A — strong domestic clubs
+  {
+    names: ["galatasaray", "fenerbahçe", "fenerbahce", "beşiktaş", "besiktas", "trabzonspor", "eyüpspor", "eyupspor"],
+    ovMin: 76, ovMax: 83,
+  },
+  // Tier B — everything else
+  {
+    names: [],
+    ovMin: 65, ovMax: 76,
+  },
+];
+
+// Base stats by eFootball position code (pace, shooting, passing, dribbling, defending, physical)
+const POSITION_BASES: Record<string, [number, number, number, number, number, number]> = {
+  GK:  [52, 15, 50, 22, 72, 68],
+  CB:  [62, 42, 62, 56, 80, 74],
+  LB:  [76, 52, 66, 66, 70, 65],
+  RB:  [76, 52, 66, 66, 70, 65],
+  CDM: [66, 57, 72, 67, 74, 72],
+  CM:  [69, 67, 76, 72, 62, 68],
+  CAM: [72, 73, 79, 81, 44, 62],
+  LMF: [78, 68, 72, 78, 48, 64],
+  RMF: [78, 68, 72, 78, 48, 64],
+  LW:  [83, 73, 72, 83, 38, 62],
+  RW:  [83, 73, 72, 83, 38, 62],
+  SS:  [74, 79, 72, 79, 40, 72],
+  CF:  [76, 83, 66, 76, 36, 76],
+  ST:  [74, 85, 63, 72, 34, 78],
+};
+const DEFAULT_BASES: [number, number, number, number, number, number] = [68, 65, 65, 65, 65, 68];
+
+function hash32(n: number): number {
+  // Knuth multiplicative hash — deterministic, no Math.random
+  return Math.abs(Math.imul(n, -1640531527) >>> 0);
+}
+function varyBy(playerId: number, statIdx: number, base: number, spread = 5): number {
+  const h = hash32(playerId * 31 + statIdx);
+  const delta = (h % (spread * 2 + 1)) - spread; // −spread … +spread
+  return Math.min(99, Math.max(1, base + delta));
+}
+
+function estimateCard(
+  playerId: number,
+  club: string,
+  position: string,
+): {
+  overall: number; pace: number; shooting: number; passing: number;
+  dribbling: number; defending: number; physical: number;
+} {
+  const clubLower = club.toLowerCase();
+  const tier =
+    CLUB_TIERS.find(t => t.names.length > 0 && t.names.some(n => clubLower.includes(n))) ??
+    CLUB_TIERS[CLUB_TIERS.length - 1]!;
+
+  const range = tier.ovMax - tier.ovMin;
+  const overall = tier.ovMin + (hash32(playerId) % (range + 1));
+
+  const bases = POSITION_BASES[position] ?? DEFAULT_BASES;
+  // Scale each base stat proportionally to the overall so stronger clubs feel better
+  const scale = overall / 80; // 80 = reference "average" overall
+  const [p, s, pa, d, def, phy] = bases.map(b => Math.round(b * scale)) as [number, number, number, number, number, number];
+
+  return {
+    overall,
+    pace:      varyBy(playerId, 1, p),
+    shooting:  varyBy(playerId, 2, s),
+    passing:   varyBy(playerId, 3, pa),
+    dribbling: varyBy(playerId, 4, d),
+    defending: varyBy(playerId, 5, def),
+    physical:  varyBy(playerId, 6, phy),
+  };
+}
+
+// POST /api/admin/generate-base-cards
+// Inserts estimated Base cards for every player that does not already have one.
+// Safe to call multiple times — only processes players without an existing Base card.
+router.post("/admin/generate-base-cards", async (_req, res): Promise<void> => {
+  // 1. Find players that don't yet have a Base card
+  const existing = await db
+    .select({ playerId: playerCardsTable.playerId })
+    .from(playerCardsTable)
+    .where(eq(playerCardsTable.variant, "Base"));
+
+  const existingIds = new Set(existing.map(r => r.playerId));
+
+  const allPlayers = await db
+    .select({ id: playersTable.id, club: playersTable.club, position: playersTable.position })
+    .from(playersTable);
+
+  const toGenerate = allPlayers.filter(p => !existingIds.has(p.id));
+
+  if (toGenerate.length === 0) {
+    res.json({ generated: 0, message: "All players already have a Base card" });
+    return;
+  }
+
+  // 2. Build insert rows in batches of 500 to avoid oversized queries
+  const BATCH = 500;
+  let generated = 0;
+
+  for (let i = 0; i < toGenerate.length; i += BATCH) {
+    const batch = toGenerate.slice(i, i + BATCH);
+    const rows = batch.map(p => ({
+      playerId: p.id,
+      variant: "Base" as const,
+      ...estimateCard(p.id, p.club ?? "", p.position ?? ""),
+    }));
+
+    await db.insert(playerCardsTable).values(rows).onConflictDoNothing();
+    generated += rows.length;
+  }
+
+  res.json({ generated, total: allPlayers.length });
+});
+
 // GET /api/admin/stats — sync overview
 router.get("/admin/stats", async (_req, res): Promise<void> => {
   const [{ totalPlayers }] = await db
