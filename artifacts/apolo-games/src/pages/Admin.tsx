@@ -189,7 +189,8 @@ function SyncPanel({ adminKey, onSynced }: { adminKey: string; onSynced: () => v
         const d2 = await r2.json() as { upserted?: number; error?: string };
         if (r2.ok) addLog(`  ✓ ${team.name}: ${d2.upserted} jogadores`);
         else addLog(`  ✗ ${team.name}: ${d2.error ?? "erro"}`);
-        await new Promise(res => setTimeout(res, 250));
+        // API-Football free plan: 10 req/min. 6.5 s between calls ≈ 9 teams/min (safe).
+        await new Promise(res => setTimeout(res, 6500));
       }
 
       addLog(`✓ Liga ${leagueName} completa`);
