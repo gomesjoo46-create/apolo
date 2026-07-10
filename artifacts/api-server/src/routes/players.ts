@@ -1,6 +1,6 @@
 import { Router } from "express";
-import { eq, like, gte, lte, and, desc, isNotNull, type SQL } from "drizzle-orm";
-import { db, playersTable, playerCardsTable } from "@workspace/db";
+import { eq, like, gte, lte, and, desc, isNotNull, sql, type SQL } from "drizzle-orm";
+import { db, playersTable, playerCardsTable, CARD_VARIANTS } from "@workspace/db";
 import {
   GetPlayersQueryParams,
   GetPlayerParams,
@@ -150,6 +150,23 @@ router.get("/players/:id", async (req, res): Promise<void> => {
 
   if (!player) { res.status(404).json({ error: "Not found" }); return; }
   res.json(player);
+});
+
+// GET /api/players/:id/cards — all card variants for a player (includes growth data)
+router.get("/players/:id/cards", async (req, res): Promise<void> => {
+  const id = parseInt(req.params.id ?? "", 10);
+  if (isNaN(id)) { res.status(400).json({ error: "Invalid id" }); return; }
+
+  const cards = await db
+    .select()
+    .from(playerCardsTable)
+    .where(eq(playerCardsTable.playerId, id))
+    .orderBy(
+      // Order by CARD_VARIANTS index so Base comes first
+      sql`array_position(ARRAY[${CARD_VARIANTS.map(v => `'${v}'`).join(",")}]::text[], ${playerCardsTable.variant})`
+    );
+
+  res.json({ cards });
 });
 
 router.delete("/players/:id", async (req, res): Promise<void> => {

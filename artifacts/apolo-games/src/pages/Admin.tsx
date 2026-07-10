@@ -426,7 +426,7 @@ export default function Admin() {
     const stored = getStoredKey();
     return stored || null;
   });
-  const [tab, setTab] = useState<"sync" | "players">("sync");
+  const [tab, setTab] = useState<"sync" | "players" | "suggestions">("sync");
   const [stats, setStats] = useState<{ totalPlayers: number; totalCards: number } | null>(null);
   const [players, setPlayers] = useState<AdminPlayer[]>([]);
   const [total, setTotal] = useState(0);
@@ -506,7 +506,7 @@ export default function Admin() {
       {/* Tabs */}
       <div className="border-b border-gray-800 px-6">
         <div className="flex gap-1">
-          {([["sync", "Sincronização"], ["players", "Jogadores & Cartas"]] as const).map(([k, label]) => (
+          {([["sync", "Sincronização"], ["players", "Jogadores & Cartas"], ["suggestions", "Sugestões"]] as const).map(([k, label]) => (
             <button key={k} onClick={() => setTab(k)}
               className={`px-4 py-3 text-sm font-medium border-b-2 transition-colors ${tab === k ? "border-green-500 text-green-400" : "border-transparent text-gray-500 hover:text-gray-300"}`}>
               {label}
@@ -520,6 +520,8 @@ export default function Admin() {
         {tab === "sync" && (
           <SyncPanel adminKey={key} onSynced={() => { void loadStats(); void loadPlayers(); }} />
         )}
+
+        {tab === "suggestions" && <SugestoesPanel adminKey={key} />}
 
         {tab === "players" && (
           <div className="space-y-4">

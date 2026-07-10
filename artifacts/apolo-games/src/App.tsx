@@ -18,6 +18,8 @@ import Comparador from '@/pages/Comparador';
 import Dicionario from '@/pages/Dicionario';
 import Configuracoes from '@/pages/Configuracoes';
 import Admin from '@/pages/Admin';
+import SugerirCarta from '@/pages/SugerirCarta';
+import { AuthProvider } from '@/context/AuthContext';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -37,6 +39,7 @@ function Router() {
         <Layout>
           <Switch>
             <Route path="/" component={Home} />
+            <Route path="/sugerir" component={SugerirCarta} />
             <Route path="/catalogo" component={Catalogo} />
             <Route path="/jogadores" component={Jogadores} />
             <Route path="/gerentes" component={Gerentes} />
@@ -57,12 +60,14 @@ function Router() {
 function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <TooltipProvider>
-        <WouterRouter hook={useHashLocation}>
-          <Router />
-        </WouterRouter>
-        <Toaster theme="dark" position="top-right" />
-      </TooltipProvider>
+      <AuthProvider>
+        <TooltipProvider>
+          <WouterRouter hook={useHashLocation}>
+            <Router />
+          </WouterRouter>
+          <Toaster theme="dark" position="top-right" />
+        </TooltipProvider>
+      </AuthProvider>
     </QueryClientProvider>
   );
 }

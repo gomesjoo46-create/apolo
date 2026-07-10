@@ -11,7 +11,8 @@ import {
   Scale,
   BookA,
   Settings,
-  ShieldAlert
+  ShieldAlert,
+  Lightbulb,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -26,6 +27,7 @@ const NAV_ITEMS = [
   { path: "/comparador", label: "Comparador", icon: Scale },
   { path: "/dicionario", label: "Dicionário", icon: BookA },
   { path: "/configuracoes", label: "Configurações", icon: Settings },
+  { path: "/sugerir", label: "Sugerir Carta", icon: Lightbulb },
 ];
 
 export function Sidebar() {
