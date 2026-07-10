@@ -1,0 +1,609 @@
+import React, { useState, useEffect, useCallback, useRef } from "react";
+
+const BASE_URL = import.meta.env.BASE_URL ?? "/";
+const api = (path: string) => `${BASE_URL}api${path}`;
+const STORAGE_KEY = "apolo_admin_key";
+
+function getStoredKey(): string { return localStorage.getItem(STORAGE_KEY) ?? ""; }
+function setStoredKey(k: string): void { localStorage.setItem(STORAGE_KEY, k); }
+
+function adminFetch(path: string, key: string, init?: RequestInit) {
+  return fetch(api(path), {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...(init?.headers as Record<string, string> ?? {}),
+      "X-Admin-Key": key,
+    },
+  });
+}
+
+// ────────────────────────────────────────────────────────────
+// Types
+// ────────────────────────────────────────────────────────────
+type CardVariant = "Base" | "Destaque" | "Big Time" | "Épico" | "Lenda";
+const VARIANTS: CardVariant[] = ["Base", "Destaque", "Big Time", "Épico", "Lenda"];
+const VARIANT_COLORS: Record<CardVariant, string> = {
+  Base: "#6b7280", Destaque: "#3b82f6", "Big Time": "#a855f7", Épico: "#f59e0b", Lenda: "#ef4444",
+};
+
+interface Club { id: number; name: string }
+interface League { id: number; name: string }
+interface AdminPlayer {
+  id: number; name: string; club: string; position: string;
+  nationality: string | null; age: number | null; jerseyNumber: number | null;
+  externalId: string | null; syncedAt: string | null; cardCount: number;
+}
+interface PlayerCard {
+  id: number; playerId: number; variant: string;
+  overall: number | null; pace: number | null; shooting: number | null;
+  passing: number | null; dribbling: number | null; defending: number | null;
+  physical: number | null;
+}
+
+const STAT_FIELDS = ["overall", "pace", "shooting", "passing", "dribbling", "defending", "physical"] as const;
+type StatField = typeof STAT_FIELDS[number];
+const STAT_LABELS: Record<StatField, string> = {
+  overall: "Overall", pace: "Ritmo", shooting: "Chute", passing: "Passe",
+  dribbling: "Drible", defending: "Defesa", physical: "Físico",
+};
+
+// ────────────────────────────────────────────────────────────
+// Auth screen
+// ────────────────────────────────────────────────────────────
+function AuthScreen({ onAuth }: { onAuth: (key: string) => void }) {
+  const [value, setValue] = useState("");
+  const [error, setError] = useState("");
+  const [checking, setChecking] = useState(false);
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!value.trim()) return;
+    setChecking(true); setError("");
+    try {
+      const r = await adminFetch("/admin/stats", value.trim());
+      if (r.ok) {
+        setStoredKey(value.trim());
+        onAuth(value.trim());
+      } else {
+        setError("Chave inválida. Verifique a variável de ambiente ADMIN_KEY no servidor.");
+      }
+    } catch {
+      setError("Erro de conexão com o servidor.");
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  return (
+    <div className="min-h-screen bg-gray-950 flex items-center justify-center p-4">
+      <div className="w-full max-w-sm">
+        <div className="text-center mb-8">
+          <div className="w-12 h-12 bg-green-500/20 rounded-xl flex items-center justify-center mx-auto mb-4">
+            <span className="text-green-400 text-2xl">⚙</span>
+          </div>
+          <h1 className="text-xl font-bold text-white">APOLO GAMES — Admin</h1>
+          <p className="text-sm text-gray-500 mt-1">Área restrita</p>
+        </div>
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div>
+            <label className="text-xs text-gray-400 uppercase tracking-wide block mb-1.5">Chave de Admin</label>
+            <input
+              type="password"
+              value={value}
+              onChange={e => setValue(e.target.value)}
+              placeholder="Cole a ADMIN_KEY aqui"
+              className="w-full bg-gray-900 border border-gray-700 rounded-lg px-4 py-2.5 text-sm text-white focus:border-green-500 focus:outline-none"
+              autoFocus
+            />
+          </div>
+          {error && <p className="text-xs text-red-400">{error}</p>}
+          <button
+            type="submit"
+            disabled={checking || !value.trim()}
+            className="w-full py-2.5 bg-green-500 hover:bg-green-400 disabled:opacity-50 text-black text-sm font-bold rounded-lg transition-colors"
+          >
+            {checking ? "Verificando…" : "Entrar"}
+          </button>
+        </form>
+        <p className="text-center text-xs text-gray-600 mt-6">
+          A chave é a variável de ambiente <span className="font-mono">ADMIN_KEY</span> do servidor.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+// ────────────────────────────────────────────────────────────
+// Stat input
+// ────────────────────────────────────────────────────────────
+function StatInput({ label, name, value, onChange }: {
+  label: string; name: StatField; value: string; onChange: (n: StatField, v: string) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-1">
+      <label className="text-xs text-gray-400 uppercase tracking-wide">{label}</label>
+      <input
+        type="number" min={1} max={99} value={value}
+        onChange={e => onChange(name, e.target.value)}
+        placeholder="—"
+        className="w-full bg-gray-800 border border-gray-700 rounded px-2 py-1.5 text-sm text-white focus:border-green-500 focus:outline-none"
+      />
+    </div>
+  );
+}
+
+// ────────────────────────────────────────────────────────────
+// Sync panel
+// ────────────────────────────────────────────────────────────
+function SyncPanel({ adminKey, onSynced }: { adminKey: string; onSynced: () => void }) {
+  const [meta, setMeta] = useState<{ priorityClubs: Club[]; leagues: League[] } | null>(null);
+  const [syncing, setSyncing] = useState<string | null>(null);
+  const [log, setLog] = useState<string[]>([]);
+  const syncingRef = useRef(syncing);
+  syncingRef.current = syncing;
+
+  useEffect(() => {
+    adminFetch("/admin/meta", adminKey).then(r => r.json()).then(setMeta);
+  }, [adminKey]);
+
+  const addLog = (msg: string) => setLog(p => [`[${new Date().toLocaleTimeString()}] ${msg}`, ...p].slice(0, 60));
+
+  async function syncTeam(teamId: number, teamName: string) {
+    setSyncing(teamName);
+    try {
+      const r = await adminFetch("/admin/sync/squad", adminKey, {
+        method: "POST",
+        body: JSON.stringify({ teamId, teamName }),
+      });
+      const d = await r.json() as { upserted?: number; error?: string };
+      if (!r.ok) throw new Error(d.error ?? "Sync failed");
+      addLog(`✓ ${teamName}: ${d.upserted} jogadores sincronizados`);
+      onSynced();
+    } catch (e: unknown) {
+      addLog(`✗ ${teamName}: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setSyncing(null);
+    }
+  }
+
+  async function syncLeague(leagueId: number, leagueName: string) {
+    setSyncing(leagueName);
+    addLog(`Buscando equipes da ${leagueName}…`);
+    try {
+      const r = await adminFetch("/admin/sync/league-teams", adminKey, {
+        method: "POST",
+        body: JSON.stringify({ leagueId }),
+      });
+      const d = await r.json() as { teams?: Club[]; error?: string };
+      if (!r.ok) throw new Error(d.error ?? "Failed to fetch teams");
+      const teams: Club[] = d.teams ?? [];
+      addLog(`${leagueName}: ${teams.length} equipes encontradas — sincronizando…`);
+
+      for (const team of teams) {
+        if (!syncingRef.current) break;
+        const r2 = await adminFetch("/admin/sync/squad", adminKey, {
+          method: "POST",
+          body: JSON.stringify({ teamId: team.id, teamName: team.name }),
+        });
+        const d2 = await r2.json() as { upserted?: number; error?: string };
+        if (r2.ok) addLog(`  ✓ ${team.name}: ${d2.upserted} jogadores`);
+        else addLog(`  ✗ ${team.name}: ${d2.error ?? "erro"}`);
+        await new Promise(res => setTimeout(res, 250));
+      }
+
+      addLog(`✓ Liga ${leagueName} completa`);
+      onSynced();
+    } catch (e: unknown) {
+      addLog(`✗ ${leagueName}: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setSyncing(null);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <p className="text-sm text-gray-400">
+        Sincroniza nome, clube, posição, número e idade diretamente da API-Football.
+        Os atributos de carta (overall, ritmo, etc.) são adicionados manualmente na aba <strong className="text-white">Jogadores &amp; Cartas</strong>.
+      </p>
+
+      <div>
+        <h3 className="text-sm font-semibold text-green-400 uppercase tracking-widest mb-3">Clubes Licenciados Konami</h3>
+        <div className="flex flex-wrap gap-2">
+          {meta?.priorityClubs.map(c => (
+            <button key={c.id} onClick={() => syncTeam(c.id, c.name)} disabled={!!syncing}
+              className="px-3 py-1.5 rounded-lg text-sm font-medium border border-green-500/40 text-green-400 hover:bg-green-500/10 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
+              {syncing === c.name ? "⟳ Sincronizando…" : c.name}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div>
+        <h3 className="text-sm font-semibold text-blue-400 uppercase tracking-widest mb-2">Ligas — Sincronização Completa</h3>
+        <p className="text-xs text-gray-500 mb-3">
+          Cada liga usa 1 + (nº de times) chamadas API-Football (máx. 100/dia no free). Sincronize uma liga por dia.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          {meta?.leagues.map(l => (
+            <button key={l.id} onClick={() => syncLeague(l.id, l.name)} disabled={!!syncing}
+              className="px-3 py-1.5 rounded-lg text-sm font-medium border border-blue-500/40 text-blue-400 hover:bg-blue-500/10 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
+              {syncing === l.name ? "⟳ Sincronizando…" : l.name}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {syncing && (
+        <button onClick={() => setSyncing(null)}
+          className="text-xs text-red-400 hover:text-red-300 border border-red-500/30 px-3 py-1.5 rounded-lg">
+          ✕ Cancelar sincronização
+        </button>
+      )}
+
+      {log.length > 0 && (
+        <div className="bg-gray-900 rounded-lg p-4 border border-gray-800">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-xs text-gray-400 uppercase tracking-wide">Log</span>
+            <button onClick={() => setLog([])} className="text-xs text-gray-600 hover:text-gray-400">Limpar</button>
+          </div>
+          <div className="space-y-0.5 max-h-52 overflow-y-auto font-mono">
+            {log.map((entry, i) => (
+              <p key={i} className={`text-xs ${entry.includes("✗") ? "text-red-400" : entry.includes("✓") ? "text-green-400" : "text-gray-400"}`}>
+                {entry}
+              </p>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ────────────────────────────────────────────────────────────
+// Card form (add new variant)
+// ────────────────────────────────────────────────────────────
+function CardForm({ adminKey, playerId, existingVariants, onSuccess, onCancel }: {
+  adminKey: string; playerId: number; existingVariants: string[];
+  onSuccess: () => void; onCancel: () => void;
+}) {
+  const available = VARIANTS.filter(v => !existingVariants.includes(v));
+  const [variant, setVariant] = useState<CardVariant>(available[0] ?? "Base");
+  const [stats, setStats] = useState<Record<StatField, string>>(
+    Object.fromEntries(STAT_FIELDS.map(f => [f, ""])) as Record<StatField, string>
+  );
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  const handleStat = (name: StatField, v: string) => setStats(p => ({ ...p, [name]: v }));
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setSaving(true); setError("");
+    try {
+      const body: Record<string, unknown> = { playerId, variant };
+      for (const f of STAT_FIELDS) if (stats[f] !== "") body[f] = Number(stats[f]);
+      const r = await adminFetch("/admin/player-cards", adminKey, {
+        method: "POST", body: JSON.stringify(body),
+      });
+      const d = await r.json() as { error?: string };
+      if (!r.ok) throw new Error(d.error ?? "Erro ao salvar");
+      onSuccess();
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Erro desconhecido");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (available.length === 0) {
+    return (
+      <div className="p-4 bg-yellow-900/20 border border-yellow-700/30 rounded-lg text-sm text-yellow-400">
+        Este jogador já possui todas as variantes de carta.
+      </div>
+    );
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-4 p-4 bg-gray-900 rounded-xl border border-gray-800">
+      <div className="flex items-center gap-3">
+        <label className="text-xs text-gray-400 uppercase tracking-wide">Variante</label>
+        <select value={variant} onChange={e => setVariant(e.target.value as CardVariant)}
+          className="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white focus:border-green-500 focus:outline-none">
+          {available.map(v => <option key={v} value={v}>{v}</option>)}
+        </select>
+        <span className="w-3 h-3 rounded-full" style={{ backgroundColor: VARIANT_COLORS[variant] }} />
+      </div>
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        {STAT_FIELDS.map(f => (
+          <StatInput key={f} label={STAT_LABELS[f]} name={f} value={stats[f]} onChange={handleStat} />
+        ))}
+      </div>
+      {error && <p className="text-xs text-red-400">{error}</p>}
+      <div className="flex gap-2 pt-1">
+        <button type="submit" disabled={saving}
+          className="px-4 py-2 bg-green-500 hover:bg-green-400 disabled:opacity-50 text-black text-sm font-bold rounded-lg transition-colors">
+          {saving ? "Salvando…" : "Adicionar Carta"}
+        </button>
+        <button type="button" onClick={onCancel}
+          className="px-4 py-2 border border-gray-700 text-gray-400 hover:text-white text-sm rounded-lg transition-colors">
+          Cancelar
+        </button>
+      </div>
+    </form>
+  );
+}
+
+// ────────────────────────────────────────────────────────────
+// Player cards modal
+// ────────────────────────────────────────────────────────────
+function PlayerCardsPanel({ adminKey, player, onClose, onChanged }: {
+  adminKey: string; player: AdminPlayer; onClose: () => void; onChanged: () => void;
+}) {
+  const [cards, setCards] = useState<PlayerCard[]>([]);
+  const [adding, setAdding] = useState(false);
+
+  const loadCards = useCallback(async () => {
+    const r = await adminFetch(`/admin/players/${player.id}/cards`, adminKey);
+    const d = await r.json() as { cards?: PlayerCard[] };
+    setCards(d.cards ?? []);
+  }, [player.id, adminKey]);
+
+  useEffect(() => { void loadCards(); }, [loadCards]);
+
+  async function deleteCard(cardId: number, variantName: string) {
+    if (!confirm(`Remover carta "${variantName}"?`)) return;
+    await adminFetch(`/admin/player-cards/${cardId}`, adminKey, { method: "DELETE" });
+    await loadCards();
+    onChanged();
+  }
+
+  const existingVariants = cards.map(c => c.variant);
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
+      <div className="w-full max-w-2xl bg-gray-950 border border-gray-800 rounded-2xl shadow-2xl overflow-hidden">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-gray-800">
+          <div>
+            <h2 className="text-lg font-bold text-white">{player.name}</h2>
+            <p className="text-sm text-gray-400">{player.club} · {player.position}{player.jerseyNumber ? ` · #${player.jerseyNumber}` : ""}</p>
+          </div>
+          <button onClick={onClose} className="text-gray-500 hover:text-white text-2xl leading-none">×</button>
+        </div>
+        <div className="p-6 space-y-4 max-h-[70vh] overflow-y-auto">
+          {cards.length === 0 ? (
+            <p className="text-sm text-gray-500 text-center py-4">Nenhuma carta ainda. Adicione uma abaixo.</p>
+          ) : (
+            <div className="space-y-2">
+              {cards.map(card => (
+                <div key={card.id} className="flex items-center justify-between p-3 rounded-lg border"
+                  style={{ borderColor: `${VARIANT_COLORS[card.variant as CardVariant]}40`, backgroundColor: `${VARIANT_COLORS[card.variant as CardVariant]}08` }}>
+                  <div className="flex items-center gap-3 flex-wrap">
+                    <span className="px-2 py-0.5 rounded text-xs font-bold"
+                      style={{ color: VARIANT_COLORS[card.variant as CardVariant], backgroundColor: `${VARIANT_COLORS[card.variant as CardVariant]}20` }}>
+                      {card.variant}
+                    </span>
+                    {card.overall != null && <span className="text-white font-bold text-sm">{card.overall}</span>}
+                    <div className="flex gap-2 text-xs text-gray-500">
+                      {(["pace","shooting","passing","dribbling","defending","physical"] as const).map(f =>
+                        card[f] != null ? <span key={f}>{STAT_LABELS[f].slice(0,3)}:{card[f]}</span> : null
+                      )}
+                    </div>
+                  </div>
+                  <button onClick={() => deleteCard(card.id, card.variant)}
+                    className="text-xs text-red-500 hover:text-red-300 px-2 py-1 flex-shrink-0">
+                    Remover
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          {adding ? (
+            <CardForm
+              adminKey={adminKey} playerId={player.id} existingVariants={existingVariants}
+              onSuccess={() => { setAdding(false); void loadCards(); onChanged(); }}
+              onCancel={() => setAdding(false)}
+            />
+          ) : (
+            <button onClick={() => setAdding(true)}
+              className="w-full py-2 border border-dashed border-green-500/40 text-green-400 hover:bg-green-500/5 rounded-lg text-sm transition-colors">
+              + Adicionar Variante de Carta
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ────────────────────────────────────────────────────────────
+// Main Admin page
+// ────────────────────────────────────────────────────────────
+export default function Admin() {
+  const [adminKey, setAdminKey] = useState<string | null>(() => {
+    const stored = getStoredKey();
+    return stored || null;
+  });
+  const [tab, setTab] = useState<"sync" | "players">("sync");
+  const [stats, setStats] = useState<{ totalPlayers: number; totalCards: number } | null>(null);
+  const [players, setPlayers] = useState<AdminPlayer[]>([]);
+  const [total, setTotal] = useState(0);
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [loading, setLoading] = useState(false);
+  const [selected, setSelected] = useState<AdminPlayer | null>(null);
+
+  const key = adminKey ?? "";
+
+  const loadStats = useCallback(async () => {
+    if (!key) return;
+    const r = await adminFetch("/admin/stats", key);
+    if (r.status === 401) { setAdminKey(null); setStoredKey(""); return; }
+    const d = await r.json() as typeof stats;
+    setStats(d);
+  }, [key]);
+
+  const loadPlayers = useCallback(async () => {
+    if (!key) return;
+    setLoading(true);
+    const params = new URLSearchParams({ page: String(page), limit: "30" });
+    if (search) params.set("search", search);
+    const r = await adminFetch(`/admin/players?${params}`, key);
+    const d = await r.json() as { players?: AdminPlayer[]; total?: number };
+    setPlayers(d.players ?? []);
+    setTotal(d.total ?? 0);
+    setLoading(false);
+  }, [key, search, page]);
+
+  useEffect(() => { void loadStats(); }, [loadStats]);
+  useEffect(() => { void loadPlayers(); }, [loadPlayers]);
+
+  if (!adminKey) {
+    return <AuthScreen onAuth={k => { setStoredKey(k); setAdminKey(k); }} />;
+  }
+
+  return (
+    <div className="min-h-screen bg-gray-950 text-white">
+      {/* Header */}
+      <div className="border-b border-gray-800 px-6 py-4 flex items-center justify-between">
+        <div className="flex items-center gap-4">
+          <a href="#/" className="flex items-center gap-2 text-green-400 hover:text-green-300 text-sm transition-colors">
+            ← Voltar ao App
+          </a>
+          <span className="text-gray-700">|</span>
+          <div className="flex items-center gap-2">
+            <div className="w-6 h-6 bg-green-500/20 rounded flex items-center justify-center">
+              <span className="text-green-400 text-xs">⚙</span>
+            </div>
+            <span className="font-bold text-white">APOLO GAMES</span>
+            <span className="text-gray-500 text-sm">— Admin</span>
+          </div>
+        </div>
+        <div className="flex items-center gap-6">
+          {stats && (
+            <>
+              <div className="text-center">
+                <p className="text-lg font-bold text-green-400">{stats.totalPlayers.toLocaleString()}</p>
+                <p className="text-xs text-gray-500">Jogadores</p>
+              </div>
+              <div className="text-center">
+                <p className="text-lg font-bold text-blue-400">{stats.totalCards.toLocaleString()}</p>
+                <p className="text-xs text-gray-500">Cartas</p>
+              </div>
+            </>
+          )}
+          <button
+            onClick={() => { setStoredKey(""); setAdminKey(null); }}
+            className="text-xs text-gray-600 hover:text-gray-400 border border-gray-800 px-2 py-1 rounded"
+          >
+            Sair
+          </button>
+        </div>
+      </div>
+
+      {/* Tabs */}
+      <div className="border-b border-gray-800 px-6">
+        <div className="flex gap-1">
+          {([["sync", "Sincronização"], ["players", "Jogadores & Cartas"]] as const).map(([k, label]) => (
+            <button key={k} onClick={() => setTab(k)}
+              className={`px-4 py-3 text-sm font-medium border-b-2 transition-colors ${tab === k ? "border-green-500 text-green-400" : "border-transparent text-gray-500 hover:text-gray-300"}`}>
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Content */}
+      <div className="p-6 max-w-5xl mx-auto">
+        {tab === "sync" && (
+          <SyncPanel adminKey={key} onSynced={() => { void loadStats(); void loadPlayers(); }} />
+        )}
+
+        {tab === "players" && (
+          <div className="space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="relative flex-1 max-w-md">
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 text-sm">🔍</span>
+                <input type="text" value={search} onChange={e => { setSearch(e.target.value); setPage(1); }}
+                  placeholder="Buscar jogador…"
+                  className="w-full bg-gray-900 border border-gray-700 rounded-lg pl-9 pr-4 py-2 text-sm text-white focus:border-green-500 focus:outline-none" />
+              </div>
+              <span className="text-sm text-gray-500">{total.toLocaleString()} jogadores</span>
+            </div>
+
+            {loading ? (
+              <div className="text-center py-12 text-gray-500">Carregando…</div>
+            ) : players.length === 0 ? (
+              <div className="text-center py-12 text-gray-500">
+                <p className="text-lg mb-2">Base vazia</p>
+                <p className="text-sm">Sincronize um clube ou liga na aba Sincronização primeiro.</p>
+              </div>
+            ) : (
+              <>
+                <div className="overflow-hidden rounded-xl border border-gray-800">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="border-b border-gray-800 bg-gray-900/60">
+                        {["Jogador", "Clube", "Pos", "Nº", "Cartas", ""].map(h => (
+                          <th key={h} className="text-left px-4 py-3 text-xs text-gray-500 uppercase tracking-wide font-medium">{h}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-800/50">
+                      {players.map(p => (
+                        <tr key={p.id} className="hover:bg-gray-900/40 transition-colors">
+                          <td className="px-4 py-3 font-medium text-white">{p.name}</td>
+                          <td className="px-4 py-3 text-gray-400 text-xs">{p.club}</td>
+                          <td className="px-4 py-3">
+                            <span className="px-1.5 py-0.5 bg-gray-800 rounded text-xs text-gray-300 font-mono">{p.position}</span>
+                          </td>
+                          <td className="px-4 py-3 text-gray-500 font-mono text-xs">{p.jerseyNumber ?? "—"}</td>
+                          <td className="px-4 py-3">
+                            {p.cardCount > 0 ? (
+                              <span className="px-2 py-0.5 rounded-full bg-green-500/10 text-green-400 text-xs font-medium">
+                                {p.cardCount} carta{p.cardCount !== 1 ? "s" : ""}
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded-full bg-gray-800 text-gray-600 text-xs">sem carta</span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            <button onClick={() => setSelected(p)}
+                              className="px-3 py-1 text-xs border border-green-500/30 text-green-400 hover:bg-green-500/10 rounded-lg transition-colors">
+                              Gerenciar
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="flex items-center justify-between">
+                  <button onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page === 1}
+                    className="px-3 py-1.5 text-sm border border-gray-700 rounded-lg disabled:opacity-30 hover:border-gray-500 transition-colors">
+                    ← Anterior
+                  </button>
+                  <span className="text-sm text-gray-500">Página {page} de {Math.max(1, Math.ceil(total / 30))}</span>
+                  <button onClick={() => setPage(p => p + 1)} disabled={page >= Math.ceil(total / 30)}
+                    className="px-3 py-1.5 text-sm border border-gray-700 rounded-lg disabled:opacity-30 hover:border-gray-500 transition-colors">
+                    Próxima →
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+
+      {selected && (
+        <PlayerCardsPanel
+          adminKey={key}
+          player={selected}
+          onClose={() => setSelected(null)}
+          onChanged={() => { void loadStats(); void loadPlayers(); }}
+        />
+      )}
+    </div>
+  );
+}

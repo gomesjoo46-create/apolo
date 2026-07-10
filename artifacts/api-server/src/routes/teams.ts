@@ -1,6 +1,6 @@
 import { Router } from "express";
-import { eq } from "drizzle-orm";
-import { db, playersTable } from "@workspace/db";
+import { eq, and } from "drizzle-orm";
+import { db, playersTable, playerCardsTable } from "@workspace/db";
 import { AnalyzeTeamBody } from "@workspace/api-zod";
 
 const router = Router();
@@ -14,17 +14,58 @@ router.post("/teams/analysis", async (req, res): Promise<void> => {
 
   const { playerIds, formation } = parsed.data;
 
-  const players = (await Promise.all(
-    playerIds.map(id => db.select().from(playersTable).where(eq(playersTable.id, id)).limit(1))
-  )).flat();
+  type PlayerRow = {
+    id: number; name: string; club: string; position: string;
+    nationality: string | null; age: number | null; jerseyNumber: number | null;
+    overall: number | null; pace: number | null; shooting: number | null;
+    passing: number | null; dribbling: number | null; defending: number | null;
+    physical: number | null;
+  };
 
-  // Calculate ratings from player stats
+  const players: PlayerRow[] = (
+    await Promise.all(
+      playerIds.map(id =>
+        db
+          .select({
+            id: playersTable.id,
+            name: playersTable.name,
+            club: playersTable.club,
+            position: playersTable.position,
+            nationality: playersTable.nationality,
+            age: playersTable.age,
+            jerseyNumber: playersTable.jerseyNumber,
+            overall: playerCardsTable.overall,
+            pace: playerCardsTable.pace,
+            shooting: playerCardsTable.shooting,
+            passing: playerCardsTable.passing,
+            dribbling: playerCardsTable.dribbling,
+            defending: playerCardsTable.defending,
+            physical: playerCardsTable.physical,
+          })
+          .from(playersTable)
+          .leftJoin(
+            playerCardsTable,
+            and(
+              eq(playerCardsTable.playerId, playersTable.id),
+              eq(playerCardsTable.variant, "Base"),
+            ),
+          )
+          .where(eq(playersTable.id, id))
+          .limit(1)
+          .then(r => r[0] ?? null),
+      ),
+    )
+  ).filter(Boolean);
+
   const attackers = players.filter(p => ["CF", "LW", "RW", "SS"].includes(p.position));
   const midfielders = players.filter(p => ["CM", "CAM", "CDM", "LM", "RM"].includes(p.position));
   const defenders = players.filter(p => ["CB", "LB", "RB", "LWB", "RWB"].includes(p.position));
   const keepers = players.filter(p => p.position === "GK");
 
-  const avg = (arr: number[]) => arr.length > 0 ? Math.round(arr.reduce((a, b) => a + b, 0) / arr.length) : 70;
+  const avg = (arr: (number | null)[]) => {
+    const valid = arr.filter((n): n is number => n != null);
+    return valid.length > 0 ? Math.round(valid.reduce((a, b) => a + b, 0) / valid.length) : 70;
+  };
 
   const attackRating = avg([
     ...attackers.map(p => p.overall),
@@ -38,7 +79,7 @@ router.post("/teams/analysis", async (req, res): Promise<void> => {
   const overallRating = avg(players.map(p => p.overall));
   const chemistryScore = Math.min(100, Math.round(
     (players.length >= 11 ? 50 : players.length * 4) +
-    (overallRating - 70) * 2
+    (overallRating - 70) * 2,
   ));
 
   const strengths: string[] = [];
@@ -55,7 +96,7 @@ router.post("/teams/analysis", async (req, res): Promise<void> => {
   else if (midfieldRating < 78) weaknesses.push("Meio-campo fraco — dificulta a construção de jogadas");
 
   if (players.some(p => p.pace && p.pace >= 90)) strengths.push("Velocidade explosiva em pelo menos um jogador");
-  if (players.some(p => p.dribbling && p.dribbling >= 90)) strengths.push("Habilidade técnica excecional no plantel");
+  if (players.some(p => p.dribbling && p.dribbling >= 90)) strengths.push("Habilidade técnica excepcional no plantel");
 
   if (players.length < 11) recommendations.push(`Complete o elenco: faltam ${11 - players.length} jogador(es) para a formação ${formation}`);
   if (defenseRating < attackRating - 10) recommendations.push("Equilíbrio tático: reforce a defesa para maior solidez");

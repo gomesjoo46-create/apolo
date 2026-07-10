@@ -1,80 +1,110 @@
 import { Router } from "express";
-import { eq, like, gte, lte, and, desc, type SQL } from "drizzle-orm";
-import { db, playersTable } from "@workspace/db";
+import { eq, like, gte, lte, and, desc, isNotNull, type SQL } from "drizzle-orm";
+import { db, playersTable, playerCardsTable } from "@workspace/db";
 import {
   GetPlayersQueryParams,
   GetPlayerParams,
-  UpdatePlayerParams,
-  UpdatePlayerBody,
   DeletePlayerParams,
-  CreatePlayerBody,
 } from "@workspace/api-zod";
 
 const router = Router();
+
+// Shared base SELECT that LEFT JOINs with player_cards (Base variant)
+// Returns same shape as before so existing frontend hooks continue to work
+const baseSelect = {
+  id: playersTable.id,
+  name: playersTable.name,
+  club: playersTable.club,
+  position: playersTable.position,
+  nationality: playersTable.nationality,
+  age: playersTable.age,
+  jerseyNumber: playersTable.jerseyNumber,
+  overall: playerCardsTable.overall,
+  pace: playerCardsTable.pace,
+  shooting: playerCardsTable.shooting,
+  passing: playerCardsTable.passing,
+  dribbling: playerCardsTable.dribbling,
+  defending: playerCardsTable.defending,
+  physical: playerCardsTable.physical,
+};
+
+function baseQuery() {
+  return db
+    .select(baseSelect)
+    .from(playersTable)
+    .leftJoin(
+      playerCardsTable,
+      and(
+        eq(playerCardsTable.playerId, playersTable.id),
+        eq(playerCardsTable.variant, "Base"),
+      ),
+    );
+}
+
+// Only expose players that have a Base card with at least an overall rating.
+// This keeps the existing API contract (numeric overall) for all consuming pages.
+const HAS_BASE_CARD = isNotNull(playerCardsTable.overall);
 
 router.get("/players/top", async (req, res): Promise<void> => {
   const parsed = GetPlayersQueryParams.safeParse(req.query);
   const limit = parsed.success && parsed.data.limit ? Number(parsed.data.limit) : 10;
   const position = parsed.success ? parsed.data.position : undefined;
 
-  const conditions: SQL[] = [];
+  const conditions: SQL[] = [HAS_BASE_CARD];
   if (position) conditions.push(eq(playersTable.position, position));
 
-  const players = await db
-    .select()
-    .from(playersTable)
-    .where(conditions.length > 0 ? and(...conditions) : undefined)
-    .orderBy(desc(playersTable.overall))
+  const players = await baseQuery()
+    .where(and(...conditions))
+    .orderBy(desc(playerCardsTable.overall))
     .limit(limit);
 
   res.json(players);
 });
 
 router.get("/players/stats", async (req, res): Promise<void> => {
-  const allPlayers = await db.select().from(playersTable);
-  const total = allPlayers.length;
-  const avgOverall = total > 0
-    ? Math.round(allPlayers.reduce((s, p) => s + p.overall, 0) / total * 10) / 10
+  const rows = await baseQuery().where(HAS_BASE_CARD);
+  const total = await db.select({ id: playersTable.id }).from(playersTable);
+
+  const avg = rows.length > 0
+    ? Math.round((rows.reduce((s, p) => s + (p.overall ?? 0), 0) / rows.length) * 10) / 10
     : 0;
 
   const positionMap: Record<string, number> = {};
   const clubMap: Record<string, number> = {};
   const buckets: Record<string, number> = { "90+": 0, "85-89": 0, "80-84": 0, "75-79": 0, "<75": 0 };
 
-  for (const p of allPlayers) {
+  for (const p of rows) {
     positionMap[p.position] = (positionMap[p.position] ?? 0) + 1;
     clubMap[p.club] = (clubMap[p.club] ?? 0) + 1;
-    if (p.overall >= 90) buckets["90+"]++;
-    else if (p.overall >= 85) buckets["85-89"]++;
-    else if (p.overall >= 80) buckets["80-84"]++;
-    else if (p.overall >= 75) buckets["75-79"]++;
+    const ov = p.overall ?? 0;
+    if (ov >= 90) buckets["90+"]++;
+    else if (ov >= 85) buckets["85-89"]++;
+    else if (ov >= 80) buckets["80-84"]++;
+    else if (ov >= 75) buckets["75-79"]++;
     else buckets["<75"]++;
   }
 
-  const byPosition = Object.entries(positionMap)
-    .map(([position, count]) => ({ position, count }))
-    .sort((a, b) => b.count - a.count);
-
-  const topClubs = Object.entries(clubMap)
-    .map(([club, count]) => ({ club, count }))
-    .sort((a, b) => b.count - a.count)
-    .slice(0, 10);
-
-  const overallDistribution = Object.entries(buckets)
-    .map(([range, count]) => ({ range, count }));
-
-  res.json({ total, avgOverall, byPosition, topClubs, overallDistribution });
+  res.json({
+    total: total.length,
+    ratedTotal: rows.length,
+    avgOverall: avg,
+    byPosition: Object.entries(positionMap).map(([position, count]) => ({ position, count })).sort((a, b) => b.count - a.count),
+    topClubs: Object.entries(clubMap).map(([club, count]) => ({ club, count })).sort((a, b) => b.count - a.count).slice(0, 10),
+    overallDistribution: Object.entries(buckets).map(([range, count]) => ({ range, count })),
+  });
 });
 
 router.post("/players/compare", async (req, res): Promise<void> => {
-  const parsed = req.body;
-  const ids: number[] = Array.isArray(parsed?.playerIds) ? parsed.playerIds : [];
-
+  const ids: number[] = Array.isArray(req.body?.playerIds) ? req.body.playerIds : [];
   const players = await Promise.all(
-    ids.map(id => db.select().from(playersTable).where(eq(playersTable.id, id)).limit(1))
+    ids.map(id =>
+      baseQuery()
+        .where(eq(playersTable.id, id))
+        .limit(1)
+        .then(r => r[0] ?? null)
+    )
   );
-
-  res.json(players.flat());
+  res.json(players.filter(Boolean));
 });
 
 router.get("/players", async (req, res): Promise<void> => {
@@ -93,56 +123,38 @@ router.get("/players", async (req, res): Promise<void> => {
   if (position) conditions.push(eq(playersTable.position, position));
   if (club) conditions.push(eq(playersTable.club, club));
   if (search) conditions.push(like(playersTable.name, `%${search}%`));
-  if (minOverall != null) conditions.push(gte(playersTable.overall, Number(minOverall)));
-  if (maxOverall != null) conditions.push(lte(playersTable.overall, Number(maxOverall)));
+  if (minOverall != null) conditions.push(gte(playerCardsTable.overall, Number(minOverall)));
+  if (maxOverall != null) conditions.push(lte(playerCardsTable.overall, Number(maxOverall)));
 
-  const where = conditions.length > 0 ? and(...conditions) : undefined;
-  const all = await db.select().from(playersTable).where(where).orderBy(desc(playersTable.overall));
+  // Always require a Base card so the response has numeric overall (contract compat)
+  conditions.push(HAS_BASE_CARD);
+  const all = await baseQuery()
+    .where(and(...conditions))
+    .orderBy(desc(playerCardsTable.overall));
+
   const total = all.length;
   const players = all.slice(offset, offset + limit);
 
   res.json({ players, total, page, limit });
 });
 
-router.post("/players", async (req, res): Promise<void> => {
-  const parsed = CreatePlayerBody.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.message });
-    return;
-  }
-  const [player] = await db.insert(playersTable).values(parsed.data).returning();
-  res.status(201).json(player);
-});
-
 router.get("/players/:id", async (req, res): Promise<void> => {
-  const raw = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-  const paramParsed = GetPlayerParams.safeParse({ id: parseInt(raw, 10) });
+  const id = parseInt(req.params.id ?? "", 10);
+  const paramParsed = GetPlayerParams.safeParse({ id });
   if (!paramParsed.success) { res.status(400).json({ error: "Invalid id" }); return; }
 
-  const [player] = await db.select().from(playersTable).where(eq(playersTable.id, paramParsed.data.id));
-  if (!player) { res.status(404).json({ error: "Not found" }); return; }
-  res.json(player);
-});
-
-router.put("/players/:id", async (req, res): Promise<void> => {
-  const raw = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-  const paramParsed = UpdatePlayerParams.safeParse({ id: parseInt(raw, 10) });
-  const bodyParsed = UpdatePlayerBody.safeParse(req.body);
-  if (!paramParsed.success || !bodyParsed.success) {
-    res.status(400).json({ error: "Invalid input" }); return;
-  }
-  const [player] = await db
-    .update(playersTable)
-    .set(bodyParsed.data)
+  const player = await baseQuery()
     .where(eq(playersTable.id, paramParsed.data.id))
-    .returning();
+    .limit(1)
+    .then(r => r[0]);
+
   if (!player) { res.status(404).json({ error: "Not found" }); return; }
   res.json(player);
 });
 
 router.delete("/players/:id", async (req, res): Promise<void> => {
-  const raw = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-  const paramParsed = DeletePlayerParams.safeParse({ id: parseInt(raw, 10) });
+  const id = parseInt(req.params.id ?? "", 10);
+  const paramParsed = DeletePlayerParams.safeParse({ id });
   if (!paramParsed.success) { res.status(400).json({ error: "Invalid id" }); return; }
   await db.delete(playersTable).where(eq(playersTable.id, paramParsed.data.id));
   res.status(204).send();

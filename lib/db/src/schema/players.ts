@@ -1,4 +1,4 @@
-import { pgTable, text, serial, integer } from "drizzle-orm/pg-core";
+import { pgTable, text, serial, integer, timestamp } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 
@@ -7,15 +7,12 @@ export const playersTable = pgTable("players", {
   name: text("name").notNull(),
   club: text("club").notNull(),
   position: text("position").notNull(),
-  overall: integer("overall").notNull(),
   nationality: text("nationality"),
+  jerseyNumber: integer("jersey_number"),
   age: integer("age"),
-  pace: integer("pace"),
-  shooting: integer("shooting"),
-  passing: integer("passing"),
-  dribbling: integer("dribbling"),
-  defending: integer("defending"),
-  physical: integer("physical"),
+  externalId: text("external_id").unique(), // API-Football player ID
+  apiTeamId: integer("api_team_id"),
+  syncedAt: timestamp("synced_at", { withTimezone: true }),
 });
 
 export const insertPlayerSchema = createInsertSchema(playersTable).omit({ id: true });

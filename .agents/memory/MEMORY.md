@@ -1,0 +1,2 @@
+- [Admin auth pattern](admin-auth.md) — /api/admin/* protected by ADMIN_KEY env var via X-Admin-Key header; Admin.tsx stores key in localStorage
+- [Player DB architecture](player-db-arch.md) — players table = base identity (API data), player_cards = card variants with stats; GET /api/players only returns players WITH a Base card

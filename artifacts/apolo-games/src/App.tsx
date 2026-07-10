@@ -17,6 +17,7 @@ import Formacoes from '@/pages/Formacoes';
 import Comparador from '@/pages/Comparador';
 import Dicionario from '@/pages/Dicionario';
 import Configuracoes from '@/pages/Configuracoes';
+import Admin from '@/pages/Admin';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -29,21 +30,27 @@ const queryClient = new QueryClient({
 
 function Router() {
   return (
-    <Layout>
-      <Switch>
-        <Route path="/" component={Home} />
-        <Route path="/catalogo" component={Catalogo} />
-        <Route path="/jogadores" component={Jogadores} />
-        <Route path="/gerentes" component={Gerentes} />
-        <Route path="/analise" component={Analise} />
-        <Route path="/ficha" component={Ficha} />
-        <Route path="/formacoes" component={Formacoes} />
-        <Route path="/comparador" component={Comparador} />
-        <Route path="/dicionario" component={Dicionario} />
-        <Route path="/configuracoes" component={Configuracoes} />
-        <Route component={NotFound} />
-      </Switch>
-    </Layout>
+    <Switch>
+      {/* Admin route — outside main Layout, no sidebar */}
+      <Route path="/admin" component={Admin} />
+      <Route>
+        <Layout>
+          <Switch>
+            <Route path="/" component={Home} />
+            <Route path="/catalogo" component={Catalogo} />
+            <Route path="/jogadores" component={Jogadores} />
+            <Route path="/gerentes" component={Gerentes} />
+            <Route path="/analise" component={Analise} />
+            <Route path="/ficha" component={Ficha} />
+            <Route path="/formacoes" component={Formacoes} />
+            <Route path="/comparador" component={Comparador} />
+            <Route path="/dicionario" component={Dicionario} />
+            <Route path="/configuracoes" component={Configuracoes} />
+            <Route component={NotFound} />
+          </Switch>
+        </Layout>
+      </Route>
+    </Switch>
   );
 }
 
