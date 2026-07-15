@@ -419,6 +419,169 @@ function PlayerCardsPanel({ adminKey, player, onClose, onChanged }: {
 }
 
 // ────────────────────────────────────────────────────────────
+// Suggestions panel
+// ────────────────────────────────────────────────────────────
+type SuggestionStatus = "pending" | "approved" | "rejected" | "all";
+
+interface Suggestion {
+  id: number; playerId: number; playerName: string; playerClub: string; playerPosition: string;
+  variant: string; overall: number | null; pace: number | null; shooting: number | null;
+  passing: number | null; dribbling: number | null; defending: number | null; physical: number | null;
+  growthType: string | null; skills: string[]; screenshotUrl: string | null;
+  status: string; rejectionReason: string | null; submittedByUsername: string | null; createdAt: string;
+}
+
+const SCOLOR: Record<string, string> = {
+  pending: "#f59e0b", approved: "#22c55e", rejected: "#ef4444",
+};
+
+function SugestoesPanel({ adminKey }: { adminKey: string }) {
+  const [filter, setFilter] = useState<SuggestionStatus>("pending");
+  const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [rejectingId, setRejectingId] = useState<number | null>(null);
+  const [rejectReason, setRejectReason] = useState("");
+  const [busy, setBusy] = useState<number | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const r = await adminFetch(`/admin/suggestions?status=${filter}`, adminKey);
+      const d = await r.json() as { suggestions?: Suggestion[] };
+      setSuggestions(d.suggestions ?? []);
+    } finally { setLoading(false); }
+  }, [adminKey, filter]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  async function approve(id: number) {
+    setBusy(id);
+    try {
+      const r = await adminFetch(`/admin/suggestions/${id}/approve`, adminKey, { method: "PATCH" });
+      if (!r.ok) { const d = await r.json() as { error?: string }; alert(d.error ?? "Erro"); return; }
+      await load();
+    } finally { setBusy(null); }
+  }
+
+  async function doReject() {
+    if (!rejectingId) return;
+    setBusy(rejectingId);
+    try {
+      await adminFetch(`/admin/suggestions/${rejectingId}/reject`, adminKey, {
+        method: "PATCH",
+        body: JSON.stringify({ reason: rejectReason || null }),
+      });
+      setRejectingId(null); setRejectReason(""); await load();
+    } finally { setBusy(null); }
+  }
+
+  const STAT_MINI: Partial<Record<string, string>> = {
+    pace: "PAC", shooting: "FIN", passing: "PAS", dribbling: "DRI", defending: "DEF", physical: "FIS",
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Filter tabs */}
+      <div className="flex gap-1 bg-gray-900 p-1 rounded-xl w-fit">
+        {(["pending", "approved", "rejected", "all"] as SuggestionStatus[]).map(s => (
+          <button key={s} onClick={() => setFilter(s)}
+            className={`px-3 py-1.5 rounded-lg text-sm font-medium capitalize transition-colors ${filter === s ? "bg-gray-700 text-white" : "text-gray-500 hover:text-gray-300"}`}>
+            {s === "all" ? "Todas" : s === "pending" ? "Pendentes" : s === "approved" ? "Aprovadas" : "Rejeitadas"}
+          </button>
+        ))}
+      </div>
+
+      {loading ? (
+        <div className="text-center py-12 text-gray-500">Carregando…</div>
+      ) : suggestions.length === 0 ? (
+        <div className="text-center py-12 text-gray-500">
+          <p className="text-lg mb-1">Nenhuma sugestão</p>
+          <p className="text-sm">
+            {filter === "pending" ? "Nenhuma aguardando revisão." : "Sem registros para esse filtro."}
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {suggestions.map(s => (
+            <div key={s.id} className="bg-gray-900 border border-gray-800 rounded-xl p-4">
+              <div className="flex items-start justify-between gap-4">
+                {/* Left: player + variant info */}
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap mb-1">
+                    <span className="w-2 h-2 rounded-full flex-shrink-0"
+                      style={{ backgroundColor: SCOLOR[s.status] ?? "#6b7280" }} />
+                    <span className="font-semibold text-white">{s.playerName}</span>
+                    <span className="text-gray-500 text-xs">· {s.playerClub} · {s.playerPosition}</span>
+                    <span className="px-1.5 py-0.5 rounded text-xs font-bold"
+                      style={{ color: VARIANT_COLORS[s.variant as CardVariant] ?? "#6b7280",
+                                backgroundColor: `${VARIANT_COLORS[s.variant as CardVariant] ?? "#6b7280"}20` }}>
+                      {s.variant}
+                    </span>
+                    {s.overall != null && <span className="font-mono font-bold text-white text-sm">OVR {s.overall}</span>}
+                    {s.growthType && <span className="text-xs text-blue-400">{s.growthType}</span>}
+                  </div>
+                  <div className="flex gap-3 text-xs text-gray-500 mb-1">
+                    {Object.entries(STAT_MINI).map(([k, lbl]) => {
+                      const v = s[k as keyof Suggestion];
+                      return v != null ? <span key={k}>{lbl}:{v}</span> : null;
+                    })}
+                  </div>
+                  <div className="flex items-center gap-3 text-xs text-gray-600">
+                    {s.submittedByUsername && <span>por <span className="text-gray-400">{s.submittedByUsername}</span></span>}
+                    <span>{new Date(s.createdAt).toLocaleDateString("pt-BR")}</span>
+                    {s.screenshotUrl && (
+                      <a href={s.screenshotUrl} target="_blank" rel="noopener noreferrer"
+                        className="text-blue-500 hover:text-blue-300">Print ↗</a>
+                    )}
+                  </div>
+                  {s.status === "rejected" && s.rejectionReason && (
+                    <p className="text-xs text-red-400 mt-1">Motivo: {s.rejectionReason}</p>
+                  )}
+                  {/* Reject reason form */}
+                  {rejectingId === s.id && (
+                    <div className="mt-3 flex items-center gap-2">
+                      <input
+                        autoFocus value={rejectReason}
+                        onChange={e => setRejectReason(e.target.value)}
+                        placeholder="Motivo da rejeição (opcional)…"
+                        className="flex-1 bg-gray-800 border border-gray-700 rounded-lg px-3 py-1.5 text-sm text-white focus:border-red-500 focus:outline-none"
+                      />
+                      <button onClick={() => void doReject()}
+                        disabled={busy === s.id}
+                        className="px-3 py-1.5 bg-red-500 hover:bg-red-400 disabled:opacity-50 text-black text-xs font-bold rounded-lg">
+                        Confirmar
+                      </button>
+                      <button onClick={() => { setRejectingId(null); setRejectReason(""); }}
+                        className="text-gray-500 hover:text-gray-300 text-xs px-2">
+                        Cancelar
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Right: actions */}
+                {s.status === "pending" && rejectingId !== s.id && (
+                  <div className="flex items-center gap-2 flex-shrink-0">
+                    <button onClick={() => void approve(s.id)} disabled={busy === s.id}
+                      className="px-3 py-1.5 bg-green-500 hover:bg-green-400 disabled:opacity-50 text-black text-xs font-bold rounded-lg transition-colors">
+                      {busy === s.id ? "…" : "Aprovar"}
+                    </button>
+                    <button onClick={() => { setRejectingId(s.id); setRejectReason(""); }}
+                      className="px-3 py-1.5 border border-red-500/50 text-red-400 hover:bg-red-500/10 text-xs font-bold rounded-lg transition-colors">
+                      Rejeitar
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ────────────────────────────────────────────────────────────
 // Main Admin page
 // ────────────────────────────────────────────────────────────
 export default function Admin() {

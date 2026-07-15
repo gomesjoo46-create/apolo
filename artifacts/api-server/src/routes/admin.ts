@@ -63,8 +63,16 @@ async function apiFetch(path: string) {
   const res = await fetch(`${API_FOOTBALL_BASE}${path}`, {
     headers: { "x-apisports-key": key },
   });
-  if (!res.ok) throw new Error(`API-Football ${res.status}: ${path}`);
-  return res.json() as Promise<{ errors: unknown; response: unknown[] }>;
+  if (!res.ok) throw new Error(`API-Football HTTP ${res.status}: ${path}`);
+  const data = await res.json() as { errors: Record<string, string> | string[]; results: number; response: unknown[] };
+  // API-Football returns HTTP 200 even for quota/auth errors — check the errors field
+  const errs = data.errors;
+  const hasErrors = Array.isArray(errs) ? errs.length > 0 : (errs && typeof errs === "object" && Object.keys(errs).length > 0);
+  if (hasErrors) {
+    const errMsg = Array.isArray(errs) ? errs.join("; ") : Object.entries(errs as Record<string, string>).map(([k, v]) => `${k}: ${v}`).join("; ");
+    throw new Error(`API-Football: ${errMsg}`);
+  }
+  return data;
 }
 
 // POST /api/admin/sync/squad — sync one team's squad
