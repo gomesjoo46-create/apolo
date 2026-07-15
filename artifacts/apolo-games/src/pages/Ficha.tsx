@@ -59,10 +59,6 @@ function hasGrowthData(card: PlayerCard): boolean {
 }
 
 // ── Auto-distribution algorithm ────────────────────────────────────────────
-// Pool = sum(maxCap - current) for all attrs with a cap.
-// 1. Fill priority attrs to max (order matters when pool is tight).
-// 2. Protected attrs: no allocation (stay at current).
-// 3. Remaining pool → distribute proportionally to non-priority, non-protected attrs.
 function autoDistribute(
   card: PlayerCard,
   priority: StatKey[],
@@ -75,12 +71,9 @@ function autoDistribute(
     cap[k] = getMaxCap(card, k);
   }
 
-  // Total investable pool
   let pool = ALL_STATS.reduce((s, k) => cap[k] != null ? s + (cap[k]! - current[k]) : s, 0);
-
   const result: Record<StatKey, number> = { ...current };
 
-  // Step 1: fill priority attrs to max
   for (const k of priority) {
     if (cap[k] == null) continue;
     const room = cap[k]! - current[k];
@@ -89,9 +82,6 @@ function autoDistribute(
     pool -= gain;
   }
 
-  // Step 2: protected attrs remain at current (no action needed)
-
-  // Step 3: distribute remaining pool proportionally
   const others = ALL_STATS.filter(k => !priority.includes(k) && !protected_.includes(k) && cap[k] != null);
   const totalRoom = others.reduce((s, k) => s + (cap[k]! - current[k]), 0);
 
@@ -106,7 +96,6 @@ function autoDistribute(
       result[k] = current[k] + gain;
       allocated += gain;
     }
-    // Distribute rounding remainder by fractional part (largest-remainder method)
     let remainder = Math.round(pool) - allocated;
     const sorted = [...others].sort((a, b) => (beforeRound[b] % 1) - (beforeRound[a] % 1));
     for (const k of sorted) {
@@ -179,7 +168,6 @@ function GrowthSlider({
         </div>
       </div>
 
-      {/* Slider */}
       <div className="space-y-1">
         <input
           type="range"
@@ -197,7 +185,6 @@ function GrowthSlider({
         </div>
       </div>
 
-      {/* Progress within cap */}
       <div className="h-1.5 bg-gray-800 rounded-full overflow-hidden">
         <div className="h-full rounded-full transition-all duration-300"
           style={{ width: `${pct}%`, backgroundColor: isPriority ? "#22c55e" : isProtected ? "#3b82f6" : "#6b7280" }} />
@@ -219,16 +206,15 @@ function GrowthPlanner({ card }: { card: PlayerCard }) {
   const [planned, setPlanned] = useState<Record<StatKey, number> | null>(null);
   const [step, setStep] = useState<"setup" | "result">("setup");
 
-  // Check which stats actually have a cap
   const statsWithCap = ALL_STATS.filter(k => getMaxCap(card, k) != null);
 
   function togglePriority(k: StatKey) {
-    if (protected_.includes(k)) return; // can't prioritize a protected stat
+    if (protected_.includes(k)) return;
     setPriority(p => p.includes(k) ? p.filter(x => x !== k) : p.length < 3 ? [...p, k] : p);
   }
 
   function toggleProtected(k: StatKey) {
-    if (priority.includes(k)) return; // can't protect a priority stat
+    if (priority.includes(k)) return;
     setProtected(p => p.includes(k) ? p.filter(x => x !== k) : p.length < 2 ? [...p, k] : p);
   }
 
@@ -243,15 +229,12 @@ function GrowthPlanner({ card }: { card: PlayerCard }) {
     setPlanned({ ...planned, [stat]: Math.max(getCurrent(card, stat), Math.min(val, getMaxCap(card, stat) ?? val)) });
   }
 
-  // Pool stats
   const totalPool = statsWithCap.reduce((s, k) => s + (getMaxCap(card, k)! - getCurrent(card, k)), 0);
   const usedPool = planned ? statsWithCap.reduce((s, k) => s + (planned[k] - getCurrent(card, k)), 0) : 0;
-
   const growthColor = card.growthType ? (GROWTH_COLORS[card.growthType] ?? "#6b7280") : "#6b7280";
 
   return (
     <div className="mt-6 space-y-5">
-      {/* Growth type badge */}
       {card.growthType && (
         <div className="flex items-center gap-3">
           <div className="h-px flex-1 bg-gray-800" />
@@ -266,7 +249,6 @@ function GrowthPlanner({ card }: { card: PlayerCard }) {
 
       {step === "setup" ? (
         <div className="space-y-5">
-          {/* Priority selection */}
           <div className="bg-gray-900 border border-gray-800 rounded-2xl p-4 space-y-3">
             <div>
               <h4 className="text-sm font-semibold text-white mb-0.5">
@@ -299,7 +281,6 @@ function GrowthPlanner({ card }: { card: PlayerCard }) {
             </div>
           </div>
 
-          {/* Protected selection */}
           <div className="bg-gray-900 border border-gray-800 rounded-2xl p-4 space-y-3">
             <div>
               <h4 className="text-sm font-semibold text-white mb-0.5">
@@ -329,6 +310,7 @@ function GrowthPlanner({ card }: { card: PlayerCard }) {
           </div>
 
           <button
+            type="button"
             onClick={calculate}
             className="w-full py-3 bg-green-500 hover:bg-green-400 text-black font-bold rounded-xl text-sm transition-colors">
             Calcular Distribuição →
@@ -336,7 +318,6 @@ function GrowthPlanner({ card }: { card: PlayerCard }) {
         </div>
       ) : planned ? (
         <div className="space-y-4">
-          {/* Pool summary */}
           <div className="flex items-center justify-between bg-gray-900 border border-gray-800 rounded-xl px-4 py-3">
             <div>
               <p className="text-xs text-gray-500 uppercase tracking-wide">Pontos alocados</p>
@@ -352,13 +333,12 @@ function GrowthPlanner({ card }: { card: PlayerCard }) {
               </p>
             </div>
             <div className="h-12 border-l border-gray-800 mx-2" />
-            <button onClick={() => { setStep("setup"); setPlanned(null); }}
+            <button type="button" onClick={() => { setStep("setup"); setPlanned(null); }}
               className="text-xs text-gray-500 hover:text-gray-300 border border-gray-700 px-3 py-1.5 rounded-lg transition-colors">
               ← Ajustar Escolhas
             </button>
           </div>
 
-          {/* Sliders */}
           <div className="space-y-2">
             {ALL_STATS.map(k => {
               const cap = getMaxCap(card, k);
@@ -385,7 +365,6 @@ function GrowthPlanner({ card }: { card: PlayerCard }) {
             })}
           </div>
 
-          {/* Skills */}
           {card.skills && card.skills.length > 0 && (
             <div className="bg-gray-900 border border-gray-800 rounded-xl p-4">
               <p className="text-xs text-gray-500 uppercase tracking-wide mb-2">Habilidades da Carta</p>
@@ -412,28 +391,44 @@ export default function Ficha() {
   const [cards, setCards] = useState<PlayerCard[]>([]);
   const [selectedVariant, setSelectedVariant] = useState<string>("Base");
   const [loadingCards, setLoadingCards] = useState(false);
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const debouncedSearch = useDebounce(search, 300);
 
   const { data: searchResults } = useGetPlayers(
-    { search: debouncedSearch || undefined, limit: 12 },
-    { query: { queryKey: getGetPlayersQueryKey({ search: debouncedSearch || undefined, limit: 12 }) } }
+    { search: debouncedSearch || undefined, limit: 30 },
+    { query: { queryKey: getGetPlayersQueryKey({ search: debouncedSearch || undefined, limit: 30 }) } }
   );
 
   const loadPlayerCards = useCallback(async (id: number) => {
     setLoadingCards(true);
+    setFetchError(null);
     try {
       const [playerRes, cardsRes] = await Promise.all([
         fetch(api(`/players/${id}`)),
         fetch(api(`/players/${id}/cards`)),
       ]);
+
+      if (!playerRes.ok) {
+        throw new Error(`Jogador não encontrado (${playerRes.status})`);
+      }
+      if (!cardsRes.ok) {
+        throw new Error(`Cartas não encontradas (${cardsRes.status})`);
+      }
+
       const playerData = await playerRes.json() as PlayerData;
       const cardsData = await cardsRes.json() as { cards: PlayerCard[] };
+
+      const fetchedCards = cardsData.cards ?? [];
       setSelectedPlayer(playerData);
-      setCards(cardsData.cards ?? []);
-      // Default to Base if available
-      const hasBase = cardsData.cards.some(c => c.variant === "Base");
-      setSelectedVariant(hasBase ? "Base" : (cardsData.cards[0]?.variant ?? "Base"));
-    } catch {
+      setCards(fetchedCards);
+
+      // Reset variant to Base, or first available card
+      const hasBase = fetchedCards.some(c => c.variant === "Base");
+      setSelectedVariant(hasBase ? "Base" : (fetchedCards[0]?.variant ?? "Base"));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Erro ao carregar dados";
+      console.error("[Ficha] loadPlayerCards failed:", err);
+      setFetchError(msg);
       setSelectedPlayer(null);
       setCards([]);
     } finally {
@@ -442,22 +437,28 @@ export default function Ficha() {
   }, []);
 
   function selectPlayer(id: number) {
+    // Reset previous player data immediately
     setSelectedId(id);
     setCards([]);
     setSelectedPlayer(null);
+    setFetchError(null);
     void loadPlayerCards(id);
   }
 
-  const activeCard = cards.find(c => c.variant === selectedVariant) ?? null;
+  // Derive active card: prefer exact variant match, fall back to first card
+  const activeCard = cards.find(c => c.variant === selectedVariant) ?? cards[0] ?? null;
+
+  // Whether to show the detail panel
+  const showDetail = selectedPlayer !== null;
 
   return (
-    <div className="p-6 max-w-7xl mx-auto w-full h-[calc(100vh-2rem)] flex flex-col gap-5">
+    <div className="p-4 md:p-6 max-w-7xl mx-auto w-full flex flex-col gap-5" style={{ minHeight: 'calc(100vh - 2rem)' }}>
       <div>
-        <h1 className="text-3xl font-bold tracking-tight text-white mb-1">Ficha Personalizada</h1>
+        <h1 className="text-2xl md:text-3xl font-bold tracking-tight text-white mb-1">Ficha Personalizada</h1>
         <p className="text-gray-500 text-sm">Selecione um jogador, escolha a carta e planeje o crescimento ideal.</p>
       </div>
 
-      <div className="flex flex-col md:flex-row gap-6 flex-1 min-h-0">
+      <div className="flex flex-col md:flex-row gap-4 md:gap-6 flex-1 min-h-0">
         {/* ── Left panel: player search ─────────────────────────────────── */}
         <div className="w-full md:w-72 flex flex-col gap-3 flex-shrink-0">
           <div className="relative">
@@ -469,20 +470,24 @@ export default function Ficha() {
               className="pl-9 bg-gray-900 border-gray-700"
             />
           </div>
-          <ScrollArea className="flex-1 bg-gray-900 border border-gray-800 rounded-xl">
+          <div className="bg-gray-900 border border-gray-800 rounded-xl overflow-y-auto"
+            style={{ maxHeight: '60vh', minHeight: '200px' }}>
             <div className="p-2 space-y-1">
               {searchResults?.players?.map(p => (
-                <button key={p.id} onClick={() => selectPlayer(p.id)}
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => selectPlayer(p.id)}
                   className={`w-full text-left p-3 rounded-lg flex items-center justify-between transition-colors border ${
                     selectedId === p.id
                       ? "bg-green-500/10 border-green-500/40 text-white"
                       : "hover:bg-gray-800 text-gray-400 hover:text-white border-transparent"
                   }`}>
-                  <div>
-                    <div className="font-medium text-sm">{p.name}</div>
-                    <div className="text-xs opacity-60">{p.club}</div>
+                  <div className="min-w-0 flex-1">
+                    <div className="font-medium text-sm truncate">{p.name}</div>
+                    <div className="text-xs opacity-60 truncate">{p.club}</div>
                   </div>
-                  <div className="flex items-center gap-2 flex-shrink-0">
+                  <div className="flex items-center gap-2 flex-shrink-0 ml-2">
                     <span className="text-[10px] font-bold">{p.position}</span>
                     <span className={`font-mono font-bold text-sm ${selectedId === p.id ? "text-green-400" : ""}`}>
                       {p.overall}
@@ -493,31 +498,45 @@ export default function Ficha() {
               {searchResults?.players?.length === 0 && (
                 <div className="p-4 text-center text-sm text-gray-500">Nenhum resultado.</div>
               )}
-              {!debouncedSearch && (
-                <div className="p-4 text-center text-sm text-gray-600">Digite o nome do jogador.</div>
+              {!searchResults && (
+                <div className="p-4 text-center text-sm text-gray-600">Carregando…</div>
               )}
             </div>
-          </ScrollArea>
+          </div>
+          {debouncedSearch && searchResults?.total != null && (
+            <p className="text-xs text-gray-600 text-center">
+              Mostrando 30 de {searchResults.total} resultados
+            </p>
+          )}
         </div>
 
         {/* ── Right panel: card + planner ───────────────────────────────── */}
         <div className="flex-1 bg-gray-900 border border-gray-800 rounded-xl overflow-y-auto">
           {loadingCards ? (
-            <div className="h-full flex items-center justify-center">
+            <div className="h-full min-h-[300px] flex items-center justify-center">
               <div className="animate-spin w-8 h-8 border-4 border-green-500 border-t-transparent rounded-full" />
             </div>
-          ) : selectedPlayer && activeCard ? (
-            <div className="p-6 max-w-3xl mx-auto">
+          ) : fetchError ? (
+            <div className="h-full min-h-[300px] flex items-center justify-center flex-col gap-3 text-center px-6">
+              <div className="w-12 h-12 rounded-full bg-red-500/10 flex items-center justify-center text-red-400 text-xl">!</div>
+              <p className="text-red-400 font-medium text-sm">{fetchError}</p>
+              <button type="button" onClick={() => selectedId && void loadPlayerCards(selectedId)}
+                className="text-xs text-gray-400 hover:text-white border border-gray-700 px-3 py-1.5 rounded-lg transition-colors">
+                Tentar novamente
+              </button>
+            </div>
+          ) : showDetail && activeCard ? (
+            <div className="p-4 md:p-6 max-w-3xl mx-auto">
               {/* Player header */}
-              <div className="flex items-start gap-5 mb-5">
-                <div className="flex-shrink-0 bg-gray-950 border border-gray-800 rounded-2xl p-5 flex flex-col items-center text-center w-44">
+              <div className="flex flex-col sm:flex-row items-start gap-4 md:gap-5 mb-5">
+                <div className="flex-shrink-0 bg-gray-950 border border-gray-800 rounded-2xl p-4 md:p-5 flex flex-col items-center text-center w-full sm:w-44">
                   <OverallBadge overall={activeCard.overall} className="text-4xl px-4 py-1 mb-3 border-2" />
-                  <h2 className="text-lg font-bold text-white leading-tight mb-0.5">{selectedPlayer.name}</h2>
-                  <p className="text-gray-500 text-xs mb-3">{selectedPlayer.club}</p>
+                  <h2 className="text-lg font-bold text-white leading-tight mb-0.5">{selectedPlayer!.name}</h2>
+                  <p className="text-gray-500 text-xs mb-3">{selectedPlayer!.club}</p>
                   <div className="grid grid-cols-2 gap-1.5 w-full text-xs">
                     {[
-                      ["Pos", selectedPlayer.position],
-                      ["Idade", selectedPlayer.age ?? "—"],
+                      ["Pos", selectedPlayer!.position],
+                      ["Idade", selectedPlayer!.age ?? "—"],
                     ].map(([k, v]) => (
                       <div key={k} className="bg-gray-900 rounded-lg p-2">
                         <div className="text-gray-600 uppercase text-[9px]">{k}</div>
@@ -526,17 +545,17 @@ export default function Ficha() {
                     ))}
                     <div className="bg-gray-900 rounded-lg p-2 col-span-2">
                       <div className="text-gray-600 uppercase text-[9px]">Nação</div>
-                      <div className="font-bold text-white truncate">{selectedPlayer.nationality ?? "—"}</div>
+                      <div className="font-bold text-white truncate">{selectedPlayer!.nationality ?? "—"}</div>
                     </div>
                   </div>
                 </div>
 
-                <div className="flex-1 min-w-0">
+                <div className="flex-1 min-w-0 w-full">
                   {/* Variant tabs */}
                   {cards.length > 1 && (
                     <div className="flex flex-wrap gap-1.5 mb-4">
                       {cards.map(c => (
-                        <button key={c.variant}
+                        <button key={c.variant} type="button"
                           onClick={() => setSelectedVariant(c.variant)}
                           className="px-2.5 py-1 rounded-lg text-xs font-bold border transition-colors"
                           style={selectedVariant === c.variant
@@ -550,20 +569,32 @@ export default function Ficha() {
                     </div>
                   )}
 
-                  {/* Current stats */}
-                  <div className="space-y-3">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3">
-                      {ALL_STATS.map(k => (
-                        <StatBar key={k} label={STAT_LABELS[k].long} value={getCurrent(activeCard, k)} />
-                      ))}
+                  {/* Variant label when single card */}
+                  {cards.length === 1 && (
+                    <div className="mb-3">
+                      <span className="text-xs font-bold px-2 py-1 rounded-md border"
+                        style={{
+                          borderColor: VARIANT_COLORS[activeCard.variant] ?? "#6b7280",
+                          color: VARIANT_COLORS[activeCard.variant] ?? "#6b7280",
+                          backgroundColor: `${VARIANT_COLORS[activeCard.variant] ?? "#6b7280"}15`,
+                        }}>
+                        {activeCard.variant}
+                      </span>
                     </div>
+                  )}
+
+                  {/* Current stats */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3">
+                    {ALL_STATS.map(k => (
+                      <StatBar key={k} label={STAT_LABELS[k].long} value={getCurrent(activeCard, k)} />
+                    ))}
                   </div>
                 </div>
               </div>
 
               {/* Growth Planner (only when card has cap data) */}
               {hasGrowthData(activeCard) ? (
-                <GrowthPlanner card={activeCard} />
+                <GrowthPlanner key={`${activeCard.id}-${activeCard.variant}`} card={activeCard} />
               ) : (
                 <div className="mt-4 text-center py-8 border border-dashed border-gray-800 rounded-xl text-gray-600 text-sm">
                   <p>Esta carta ainda não tem dados de teto cadastrados.</p>
@@ -571,18 +602,22 @@ export default function Ficha() {
                 </div>
               )}
             </div>
-          ) : selectedId ? (
-            <div className="h-full flex items-center justify-center text-gray-500 text-sm">
+          ) : showDetail && cards.length === 0 && !loadingCards ? (
+            <div className="h-full min-h-[300px] flex items-center justify-center text-gray-500 text-sm flex-col gap-2">
+              <p>Nenhuma carta encontrada para este jogador.</p>
+            </div>
+          ) : selectedId && !showDetail ? (
+            <div className="h-full min-h-[300px] flex items-center justify-center text-gray-500 text-sm">
               Carregando dados…
             </div>
           ) : (
-            <div className="h-full flex items-center justify-center flex-col gap-4 text-gray-600">
+            <div className="h-full min-h-[300px] flex items-center justify-center flex-col gap-4 text-gray-600">
               <div className="w-16 h-16 rounded-full bg-gray-800 flex items-center justify-center">
                 <Search className="w-8 h-8 opacity-40" />
               </div>
               <div className="text-center">
                 <p className="font-medium text-gray-500">Selecione um jogador</p>
-                <p className="text-sm mt-1">Busque pelo nome e clique para ver a ficha e planejar o crescimento.</p>
+                <p className="text-sm mt-1">Clique em qualquer jogador da lista para ver a ficha.</p>
               </div>
             </div>
           )}
