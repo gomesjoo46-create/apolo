@@ -2,9 +2,103 @@ import { Router } from "express";
 import { eq, and } from "drizzle-orm";
 import { db, playersTable, playerCardsTable } from "@workspace/db";
 import { AnalyzeTeamBody } from "@workspace/api-zod";
+import { ai } from "@workspace/integrations-gemini-ai";
 
 const router = Router();
 
+// ── Position groupings — covers both DB codes (CF/CM/CB/GK) and future imports ─
+const ATTACKER_POSITIONS   = ["CF", "SS", "LWF", "RWF"];
+const MIDFIELDER_POSITIONS = ["CM", "CMF", "AMF", "DMF", "LMF", "RMF", "CAM", "CDM", "LM", "RM"];
+const DEFENDER_POSITIONS   = ["CB", "LB", "RB", "LWB", "RWB"];
+const KEEPER_POSITIONS     = ["GK"];
+
+type PlayerRow = {
+  id: number; name: string; club: string; position: string;
+  nationality: string | null; age: number | null; jerseyNumber: number | null;
+  overall: number | null; pace: number | null; shooting: number | null;
+  passing: number | null; dribbling: number | null; defending: number | null;
+  physical: number | null;
+};
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+function avg(arr: (number | null)[], fallback = 70): number {
+  const valid = arr.filter((n): n is number => n != null);
+  return valid.length > 0 ? Math.round(valid.reduce((a, b) => a + b, 0) / valid.length) : fallback;
+}
+
+function statLabel(v: number | null): string {
+  return v != null ? String(v) : "?";
+}
+
+// ── Gemini: generate structured tactical narrative ────────────────────────────
+interface AiAnalysis {
+  estiloAtaque: string;
+  estiloDefesa: string;
+  formacaoRecomendada: string;
+  pontosFortes: string[];
+  pontosAtencao: string[];
+  resumoTatico: string;
+}
+
+async function generateAiAnalysis(
+  players: PlayerRow[],
+  formation: string,
+  attackRating: number,
+  midfieldRating: number,
+  defenseRating: number,
+  overallRating: number,
+): Promise<AiAnalysis | null> {
+  const playerList = players
+    .map(p =>
+      `  - ${p.name} (${p.position}): OVR ${statLabel(p.overall)}, PAC ${statLabel(p.pace)}, SHO ${statLabel(p.shooting)}, PAS ${statLabel(p.passing)}, DRI ${statLabel(p.dribbling)}, DEF ${statLabel(p.defending)}, PHY ${statLabel(p.physical)}`,
+    )
+    .join("\n");
+
+  const prompt = `Você é um analista tático especialista em eFootball 2026. Analise o time abaixo e produza um relatório tático estruturado em português brasileiro.
+
+FORMAÇÃO: ${formation}
+OVERALL DO TIME: ${overallRating}
+RATING ATAQUE: ${attackRating} | MEIO-CAMPO: ${midfieldRating} | DEFESA: ${defenseRating}
+
+JOGADORES:
+${playerList}
+
+Responda APENAS com um objeto JSON válido. Nada antes, nada depois, nenhum markdown:
+{"estiloAtaque":"max 100 chars","estiloDefesa":"max 100 chars","formacaoRecomendada":"formação + motivo em 60 chars","pontosFortes":["curto","curto","curto"],"pontosAtencao":["curto","curto","curto"],"resumoTatico":"max 150 chars"}
+
+Substitua os valores pelos reais baseados no time. Cada string MUITO curta e direta.`;
+
+  try {
+    const response = await ai.models.generateContent({
+      model: "gemini-2.5-flash",
+      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      config: { maxOutputTokens: 8192 },
+    });
+
+    const raw = response.text ?? "";
+
+    // Robustly extract the JSON object — find first { and last }
+    const firstBrace = raw.indexOf("{");
+    const lastBrace  = raw.lastIndexOf("}");
+    if (firstBrace === -1 || lastBrace === -1 || lastBrace <= firstBrace) {
+      console.error("[teams] Gemini returned no JSON object. Raw:", raw.slice(0, 200));
+      return null;
+    }
+    const cleaned = raw.slice(firstBrace, lastBrace + 1);
+
+    const parsed = JSON.parse(cleaned) as AiAnalysis;
+
+    // Validate required shape
+    if (!parsed.estiloAtaque || !Array.isArray(parsed.pontosFortes)) return null;
+    if (!Array.isArray(parsed.pontosAtencao)) parsed.pontosAtencao = [];
+    return parsed;
+  } catch (err) {
+    console.error("[teams] Gemini generateAiAnalysis error:", err instanceof Error ? err.message : err);
+    return null;
+  }
+}
+
+// ── POST /api/teams/analysis ──────────────────────────────────────────────────
 router.post("/teams/analysis", async (req, res): Promise<void> => {
   const parsed = AnalyzeTeamBody.safeParse(req.body);
   if (!parsed.success) {
@@ -14,33 +108,25 @@ router.post("/teams/analysis", async (req, res): Promise<void> => {
 
   const { playerIds, formation } = parsed.data;
 
-  type PlayerRow = {
-    id: number; name: string; club: string; position: string;
-    nationality: string | null; age: number | null; jerseyNumber: number | null;
-    overall: number | null; pace: number | null; shooting: number | null;
-    passing: number | null; dribbling: number | null; defending: number | null;
-    physical: number | null;
-  };
-
   const players: PlayerRow[] = (
     await Promise.all(
       playerIds.map(id =>
         db
           .select({
-            id: playersTable.id,
-            name: playersTable.name,
-            club: playersTable.club,
-            position: playersTable.position,
+            id:          playersTable.id,
+            name:        playersTable.name,
+            club:        playersTable.club,
+            position:    playersTable.position,
             nationality: playersTable.nationality,
-            age: playersTable.age,
+            age:         playersTable.age,
             jerseyNumber: playersTable.jerseyNumber,
-            overall: playerCardsTable.overall,
-            pace: playerCardsTable.pace,
-            shooting: playerCardsTable.shooting,
-            passing: playerCardsTable.passing,
-            dribbling: playerCardsTable.dribbling,
-            defending: playerCardsTable.defending,
-            physical: playerCardsTable.physical,
+            overall:     playerCardsTable.overall,
+            pace:        playerCardsTable.pace,
+            shooting:    playerCardsTable.shooting,
+            passing:     playerCardsTable.passing,
+            dribbling:   playerCardsTable.dribbling,
+            defending:   playerCardsTable.defending,
+            physical:    playerCardsTable.physical,
           })
           .from(playersTable)
           .leftJoin(
@@ -55,53 +141,50 @@ router.post("/teams/analysis", async (req, res): Promise<void> => {
           .then(r => r[0] ?? null),
       ),
     )
-  ).filter(Boolean);
+  ).filter(Boolean) as PlayerRow[];
 
-  const attackers = players.filter(p => ["CF", "LW", "RW", "SS"].includes(p.position));
-  const midfielders = players.filter(p => ["CM", "CAM", "CDM", "LM", "RM"].includes(p.position));
-  const defenders = players.filter(p => ["CB", "LB", "RB", "LWB", "RWB"].includes(p.position));
-  const keepers = players.filter(p => p.position === "GK");
+  const attackers   = players.filter(p => ATTACKER_POSITIONS.includes(p.position));
+  const midfielders = players.filter(p => MIDFIELDER_POSITIONS.includes(p.position));
+  const defenders   = players.filter(p => DEFENDER_POSITIONS.includes(p.position));
+  const keepers     = players.filter(p => KEEPER_POSITIONS.includes(p.position));
 
-  const avg = (arr: (number | null)[]) => {
-    const valid = arr.filter((n): n is number => n != null);
-    return valid.length > 0 ? Math.round(valid.reduce((a, b) => a + b, 0) / valid.length) : 70;
-  };
-
-  const attackRating = avg([
-    ...attackers.map(p => p.overall),
-    ...midfielders.map(p => p.overall),
-  ]);
+  const attackRating   = avg([...attackers.map(p => p.overall), ...midfielders.map(p => p.overall)]);
   const midfieldRating = avg(midfielders.map(p => p.overall));
-  const defenseRating = avg([
-    ...defenders.map(p => p.overall),
-    ...keepers.map(p => p.overall),
-  ]);
-  const overallRating = avg(players.map(p => p.overall));
+  const defenseRating  = avg([...defenders.map(p => p.overall), ...keepers.map(p => p.overall)]);
+  const overallRating  = avg(players.map(p => p.overall));
   const chemistryScore = Math.min(100, Math.round(
-    (players.length >= 11 ? 50 : players.length * 4) +
-    (overallRating - 70) * 2,
+    (players.length >= 11 ? 50 : players.length * 4) + (overallRating - 70) * 2,
   ));
 
-  const strengths: string[] = [];
-  const weaknesses: string[] = [];
+  // Heuristic fallback strengths/weaknesses (always generated)
+  const strengths:      string[] = [];
+  const weaknesses:     string[] = [];
   const recommendations: string[] = [];
 
-  if (attackRating >= 85) strengths.push("Ataque devastador com alta capacidade de gol");
+  if (attackRating   >= 85) strengths.push("Ataque devastador com alta capacidade de gol");
   else if (attackRating < 78) weaknesses.push("Ataque abaixo da média — considere reforçar os atacantes");
 
-  if (defenseRating >= 85) strengths.push("Defesa sólida e organizada");
+  if (defenseRating  >= 85) strengths.push("Defesa sólida e organizada");
   else if (defenseRating < 78) weaknesses.push("Defesa vulnerável — precisa de zagueiros mais fortes");
 
   if (midfieldRating >= 85) strengths.push("Meio-campo criativo com excelente distribuição");
   else if (midfieldRating < 78) weaknesses.push("Meio-campo fraco — dificulta a construção de jogadas");
 
-  if (players.some(p => p.pace && p.pace >= 90)) strengths.push("Velocidade explosiva em pelo menos um jogador");
+  if (players.some(p => p.pace     && p.pace     >= 90)) strengths.push("Velocidade explosiva em pelo menos um jogador");
   if (players.some(p => p.dribbling && p.dribbling >= 90)) strengths.push("Habilidade técnica excepcional no plantel");
 
-  if (players.length < 11) recommendations.push(`Complete o elenco: faltam ${11 - players.length} jogador(es) para a formação ${formation}`);
-  if (defenseRating < attackRating - 10) recommendations.push("Equilíbrio tático: reforce a defesa para maior solidez");
-  if (overallRating < 82) recommendations.push("Eleve o nível geral: inclua jogadores com overall 85+");
-  recommendations.push(`Formação ${formation} escolhida — explore variações para maximizar o potencial do elenco`);
+  if (players.length < 11)
+    recommendations.push(`Complete o elenco: faltam ${11 - players.length} jogador(es) para a formação ${formation}`);
+  if (defenseRating < attackRating - 10)
+    recommendations.push("Equilíbrio tático: reforce a defesa para maior solidez");
+  if (overallRating < 82)
+    recommendations.push("Eleve o nível geral: inclua jogadores com overall 85+");
+  recommendations.push(`Formação ${formation} escolhida — explore variações para maximizar o potencial`);
+
+  // Gemini AI analysis (non-blocking fallback: null on error)
+  const aiAnalysis = await generateAiAnalysis(
+    players, formation, attackRating, midfieldRating, defenseRating, overallRating,
+  );
 
   res.json({
     overallRating,
@@ -113,7 +196,81 @@ router.post("/teams/analysis", async (req, res): Promise<void> => {
     weaknesses,
     recommendations,
     players,
+    // Extended AI section (not in Zod schema but safe to send)
+    aiAnalysis,
   });
+});
+
+// ── POST /api/teams/analyze-screenshot ────────────────────────────────────────
+// Accepts a base64 team screenshot and returns detected formation + player names.
+router.post("/teams/analyze-screenshot", async (req, res): Promise<void> => {
+  const { imageBase64, mimeType } = req.body as {
+    imageBase64?: string;
+    mimeType?: string;
+  };
+
+  if (!imageBase64 || typeof imageBase64 !== "string") {
+    res.status(400).json({ error: "imageBase64 is required" });
+    return;
+  }
+
+  const imgMime = (mimeType as string) || "image/jpeg";
+
+  const prompt = `You are analyzing an eFootball 2026 screenshot showing a squad or team lineup screen.
+
+Extract all visible player information and return ONLY a JSON object (no markdown fences):
+
+{
+  "formation": "detected formation string like 4-3-3 or 4-2-3-1 (or null if not visible)",
+  "extractedPlayers": [
+    { "name": "player name exactly as shown", "position": "position code" }
+  ]
+}
+
+Use ONLY these position codes: CF, SS, LWF, RWF, AMF, CMF, DMF, LMF, RMF, CB, LB, RB, GK
+If position is unclear, use the closest match.
+Include ALL visible players, even if name is partially obscured.
+If no players are visible, return an empty array.
+Return ONLY the JSON object.`;
+
+  try {
+    const response = await ai.models.generateContent({
+      model: "gemini-2.5-flash",
+      contents: [
+        {
+          role: "user",
+          parts: [
+            { inlineData: { mimeType: imgMime, data: imageBase64 } },
+            { text: prompt },
+          ],
+        },
+      ],
+      config: { maxOutputTokens: 2048 },
+    });
+
+    const raw = response.text ?? "";
+    const cleaned = raw
+      .replace(/^```(?:json)?\s*/i, "")
+      .replace(/\s*```\s*$/, "")
+      .trim();
+
+    let parsed: { formation?: string | null; extractedPlayers?: { name: string; position: string }[] };
+    try {
+      parsed = JSON.parse(cleaned) as typeof parsed;
+    } catch {
+      res.status(422).json({ error: "Could not parse AI response", raw: raw.slice(0, 500) });
+      return;
+    }
+
+    const extractedPlayers = Array.isArray(parsed.extractedPlayers) ? parsed.extractedPlayers : [];
+    res.json({
+      formation: parsed.formation ?? null,
+      extractedPlayers: extractedPlayers.filter(p => p.name && typeof p.name === "string"),
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Unknown error";
+    res.status(500).json({ error: `Screenshot analysis failed: ${msg}` });
+  }
 });
 
 export default router;
