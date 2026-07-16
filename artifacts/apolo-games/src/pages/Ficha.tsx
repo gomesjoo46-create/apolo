@@ -4,7 +4,7 @@ import { Input } from "@/components/ui/input";
 import { Search } from "lucide-react";
 import { useDebounce } from "@/hooks/use-debounce";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { OverallBadge } from "@/components/PlayerCard";
+import { ApoloCard } from "@/components/ApoloCard";
 
 // ── Types ─────────────────────────────────────────────────────────────────
 const BASE_URL = import.meta.env.BASE_URL ?? "/";
@@ -422,7 +422,6 @@ export default function Ficha() {
       setSelectedPlayer(playerData);
       setCards(fetchedCards);
 
-      // Reset variant to Base, or first available card
       const hasBase = fetchedCards.some(c => c.variant === "Base");
       setSelectedVariant(hasBase ? "Base" : (fetchedCards[0]?.variant ?? "Base"));
     } catch (err) {
@@ -437,7 +436,6 @@ export default function Ficha() {
   }, []);
 
   function selectPlayer(id: number) {
-    // Reset previous player data immediately
     setSelectedId(id);
     setCards([]);
     setSelectedPlayer(null);
@@ -445,10 +443,7 @@ export default function Ficha() {
     void loadPlayerCards(id);
   }
 
-  // Derive active card: prefer exact variant match, fall back to first card
   const activeCard = cards.find(c => c.variant === selectedVariant) ?? cards[0] ?? null;
-
-  // Whether to show the detail panel
   const showDetail = selectedPlayer !== null;
 
   return (
@@ -527,25 +522,36 @@ export default function Ficha() {
             </div>
           ) : showDetail && activeCard ? (
             <div className="p-4 md:p-6 max-w-3xl mx-auto">
-              {/* Player header */}
-              <div className="flex flex-col sm:flex-row items-start gap-4 md:gap-5 mb-5">
-                <div className="flex-shrink-0 bg-gray-950 border border-gray-800 rounded-2xl p-4 md:p-5 flex flex-col items-center text-center w-full sm:w-44">
-                  <OverallBadge overall={activeCard.overall} className="text-4xl px-4 py-1 mb-3 border-2" />
-                  <h2 className="text-lg font-bold text-white leading-tight mb-0.5">{selectedPlayer!.name}</h2>
-                  <p className="text-gray-500 text-xs mb-3">{selectedPlayer!.club}</p>
-                  <div className="grid grid-cols-2 gap-1.5 w-full text-xs">
-                    {[
-                      ["Pos", selectedPlayer!.position],
-                      ["Idade", selectedPlayer!.age ?? "—"],
-                    ].map(([k, v]) => (
-                      <div key={k} className="bg-gray-900 rounded-lg p-2">
-                        <div className="text-gray-600 uppercase text-[9px]">{k}</div>
-                        <div className="font-bold text-white">{v}</div>
-                      </div>
-                    ))}
-                    <div className="bg-gray-900 rounded-lg p-2 col-span-2">
-                      <div className="text-gray-600 uppercase text-[9px]">Nação</div>
-                      <div className="font-bold text-white truncate">{selectedPlayer!.nationality ?? "—"}</div>
+              {/* ── Player header with ApoloCard visual ─────────────────── */}
+              <div className="flex flex-col sm:flex-row items-start gap-4 md:gap-6 mb-5">
+
+                {/* ApoloCard visual preview */}
+                <div className="flex-shrink-0 w-full sm:w-48">
+                  <ApoloCard
+                    name={selectedPlayer!.name}
+                    club={selectedPlayer!.club}
+                    position={selectedPlayer!.position}
+                    overall={activeCard.overall ?? selectedPlayer!.overall ?? 0}
+                    nationality={selectedPlayer!.nationality}
+                    variant={activeCard.variant}
+                    pace={activeCard.pace}
+                    shooting={activeCard.shooting}
+                    passing={activeCard.passing}
+                    dribbling={activeCard.dribbling}
+                    defending={activeCard.defending}
+                    physical={activeCard.physical}
+                    skills={activeCard.skills}
+                    growthType={activeCard.growthType}
+                  />
+                  {/* Age + nationality metadata below the card */}
+                  <div className="mt-2 grid grid-cols-2 gap-1.5 text-xs">
+                    <div className="bg-gray-800 rounded-lg p-2 text-center">
+                      <div className="text-gray-600 uppercase text-[9px] mb-0.5">Idade</div>
+                      <div className="font-bold text-white">{selectedPlayer!.age ?? "—"}</div>
+                    </div>
+                    <div className="bg-gray-800 rounded-lg p-2 text-center">
+                      <div className="text-gray-600 uppercase text-[9px] mb-0.5">Nação</div>
+                      <div className="font-bold text-white truncate text-[10px]">{selectedPlayer!.nationality ?? "—"}</div>
                     </div>
                   </div>
                 </div>

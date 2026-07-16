@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Badge } from "@/components/ui/badge";
-import { OverallBadge } from "@/components/PlayerCard";
+import { ApoloCard } from "@/components/ApoloCard";
 import type { Player } from "@workspace/api-client-react";
 import { ResponsiveContainer, RadarChart, PolarGrid, PolarAngleAxis, PolarRadiusAxis, Radar, Legend } from "recharts";
 
@@ -100,18 +100,37 @@ export default function Comparador() {
         <p className="text-muted-foreground">Compare atributos lado a lado e decida quem merece a titularidade.</p>
       </div>
 
-      <div className="bg-card border border-card-border rounded-xl p-8">
-        <div className="flex flex-col md:flex-row items-center justify-between gap-8 mb-8">
-          {/* Player 1 Slot */}
-          <div className="flex-1 w-full text-center">
+      <div className="bg-card border border-card-border rounded-xl p-6 md:p-8">
+        {/* ── Player slot pair ─────────────────────────────────────────────── */}
+        <div className="flex flex-col md:flex-row items-center justify-between gap-6 md:gap-8 mb-8">
+
+          {/* Player 1 */}
+          <div className="flex-1 w-full">
             {p1 ? (
-              <div className="space-y-4">
-                <div className="bg-background border border-card-border p-4 rounded-xl relative">
-                  <OverallBadge overall={p1.overall} className="absolute -top-3 -right-3 text-xl px-2 shadow-lg" />
-                  <h3 className="font-bold text-xl text-white truncate">{p1.name}</h3>
-                  <p className="text-sm text-muted-foreground">{p1.position} • {p1.club}</p>
+              <div className="space-y-3">
+                <div className="max-w-[220px] mx-auto">
+                  <ApoloCard
+                    name={p1.name}
+                    club={p1.club}
+                    position={p1.position}
+                    overall={p1.overall}
+                    nationality={p1.nationality}
+                    pace={p1.pace}
+                    shooting={p1.shooting}
+                    passing={p1.passing}
+                    dribbling={p1.dribbling}
+                    defending={p1.defending}
+                    physical={p1.physical}
+                    defaultExpanded={false}
+                  />
                 </div>
-                <Button variant="outline" size="sm" onClick={() => setP1(null)} className="w-full text-muted-foreground">Trocar Jogador 1</Button>
+                <Button
+                  variant="outline" size="sm"
+                  onClick={() => { setP1(null); compareMutation.reset(); }}
+                  className="w-full text-muted-foreground"
+                >
+                  Trocar Jogador 1
+                </Button>
               </div>
             ) : (
               <Dialog open={p1Open} onOpenChange={setP1Open}>
@@ -129,20 +148,39 @@ export default function Comparador() {
             )}
           </div>
 
+          {/* VS divider */}
           <div className="flex-shrink-0 bg-background rounded-full p-4 border border-card-border shadow-inner">
             <Scale className="w-8 h-8 text-muted-foreground" />
           </div>
 
-          {/* Player 2 Slot */}
-          <div className="flex-1 w-full text-center">
+          {/* Player 2 */}
+          <div className="flex-1 w-full">
             {p2 ? (
-              <div className="space-y-4">
-                <div className="bg-background border border-card-border p-4 rounded-xl relative">
-                  <OverallBadge overall={p2.overall} className="absolute -top-3 -left-3 text-xl px-2 shadow-lg" />
-                  <h3 className="font-bold text-xl text-white truncate">{p2.name}</h3>
-                  <p className="text-sm text-muted-foreground">{p2.position} • {p2.club}</p>
+              <div className="space-y-3">
+                <div className="max-w-[220px] mx-auto">
+                  <ApoloCard
+                    name={p2.name}
+                    club={p2.club}
+                    position={p2.position}
+                    overall={p2.overall}
+                    nationality={p2.nationality}
+                    pace={p2.pace}
+                    shooting={p2.shooting}
+                    passing={p2.passing}
+                    dribbling={p2.dribbling}
+                    defending={p2.defending}
+                    physical={p2.physical}
+                    variant="Destaque"
+                    defaultExpanded={false}
+                  />
                 </div>
-                <Button variant="outline" size="sm" onClick={() => setP2(null)} className="w-full text-muted-foreground">Trocar Jogador 2</Button>
+                <Button
+                  variant="outline" size="sm"
+                  onClick={() => { setP2(null); compareMutation.reset(); }}
+                  className="w-full text-muted-foreground"
+                >
+                  Trocar Jogador 2
+                </Button>
               </div>
             ) : (
               <Dialog open={p2Open} onOpenChange={setP2Open}>
@@ -161,6 +199,7 @@ export default function Comparador() {
           </div>
         </div>
 
+        {/* Compare button */}
         {p1 && p2 && (
           <div className="flex justify-center mb-8">
             <Button size="lg" className="w-full max-w-xs font-bold" onClick={handleCompare} disabled={compareMutation.isPending}>
@@ -169,6 +208,7 @@ export default function Comparador() {
           </div>
         )}
 
+        {/* Comparison results (data unchanged) */}
         {data1 && data2 && compareMutation.isSuccess && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 mt-12 border-t border-card-border pt-12">
             <div>

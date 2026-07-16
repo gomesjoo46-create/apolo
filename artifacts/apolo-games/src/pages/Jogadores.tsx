@@ -3,7 +3,7 @@ import { useGetPlayers, getGetPlayersQueryKey, useGetTopPlayers, getGetTopPlayer
 import { Input } from "@/components/ui/input";
 import { Search } from "lucide-react";
 import { useDebounce } from "@/hooks/use-debounce";
-import { PlayerCard } from "@/components/PlayerCard";
+import { PlayerApoloCard } from "@/components/ApoloCard";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import { motion } from "framer-motion";
@@ -44,8 +44,8 @@ export default function Jogadores() {
           <ScrollArea className="w-full pb-4">
             <div className="flex w-max space-x-4">
               {topPlayers.map((player) => (
-                <div key={player.id} className="w-[280px]">
-                  <PlayerCard player={player} />
+                <div key={player.id} className="w-[200px]">
+                  <PlayerApoloCard player={player} />
                 </div>
               ))}
             </div>
@@ -88,16 +88,16 @@ export default function Jogadores() {
       </div>
 
       {isLoading ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
-          {Array.from({ length: 8 }).map((_, i) => (
-            <div key={i} className="h-64 bg-card border border-card-border rounded-xl animate-pulse" />
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-5">
+          {Array.from({ length: 10 }).map((_, i) => (
+            <div key={i} className="h-72 bg-card border border-card-border rounded-xl animate-pulse" />
           ))}
         </div>
       ) : data?.players && data.players.length > 0 ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-5">
           {data.players.map((player) => (
             <motion.div key={player.id} initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
-              <PlayerCard player={player} />
+              <PlayerApoloCard player={player} />
             </motion.div>
           ))}
         </div>

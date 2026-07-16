@@ -3,7 +3,7 @@ import { useGetCatalog, getGetCatalogQueryKey } from "@workspace/api-client-reac
 import { Input } from "@/components/ui/input";
 import { Search } from "lucide-react";
 import { useDebounce } from "@/hooks/use-debounce";
-import { PlayerCard } from "@/components/PlayerCard";
+import { PlayerApoloCard } from "@/components/ApoloCard";
 import type { Manager } from "@workspace/api-client-react";
 import { Badge } from "@/components/ui/badge";
 
@@ -63,9 +63,9 @@ export default function Catalogo() {
       </div>
 
       {isLoading ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
-          {Array.from({ length: 8 }).map((_, i) => (
-            <div key={i} className="h-64 bg-card border border-card-border rounded-xl animate-pulse" />
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-5">
+          {Array.from({ length: 10 }).map((_, i) => (
+            <div key={i} className="h-72 bg-card border border-card-border rounded-xl animate-pulse" />
           ))}
         </div>
       ) : (
@@ -75,9 +75,9 @@ export default function Catalogo() {
               <h2 className="text-xl font-bold text-white flex items-center gap-2">
                 Jogadores <Badge variant="secondary" className="ml-2">{data.players.length}</Badge>
               </h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-5">
                 {data.players.map(player => (
-                  <PlayerCard key={`p-${player.id}`} player={player} />
+                  <PlayerApoloCard key={`p-${player.id}`} player={player} />
                 ))}
               </div>
             </div>
