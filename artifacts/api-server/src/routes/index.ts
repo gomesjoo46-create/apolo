@@ -8,12 +8,14 @@ import teamsRouter from "./teams";
 import adminRouter from "./admin";
 import authRouter from "./auth";
 import suggestionsRouter from "./suggestions";
+import cardsRouter from "./cards";
 
 const router: IRouter = Router();
 
 router.use(healthRouter);
 router.use(authRouter);
 router.use(suggestionsRouter);
+router.use(cardsRouter);
 router.use(playersRouter);
 router.use(managersRouter);
 router.use(formationsRouter);
