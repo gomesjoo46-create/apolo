@@ -108,6 +108,106 @@ function autoDistribute(
   return result;
 }
 
+// ── Proportional distribution helper ──────────────────────────────────────
+function distributeProportional(
+  pool: number,
+  eligible: StatKey[],
+  current: Record<StatKey, number>,
+  cap: Record<StatKey, number | null>,
+  result: Record<StatKey, number>,
+): void {
+  const totalRoom = eligible.reduce((s, k) => cap[k] != null ? s + (cap[k]! - current[k]) : s, 0);
+  if (totalRoom <= 0 || pool <= 0) return;
+  const beforeRound: Partial<Record<StatKey, number>> = {};
+  let allocated = 0;
+  for (const k of eligible) {
+    if (cap[k] == null) continue;
+    const room = cap[k]! - current[k];
+    const share = (room / totalRoom) * pool;
+    beforeRound[k] = share;
+    const gain = Math.min(Math.floor(share), room);
+    result[k] = (result[k] ?? current[k]) + gain;
+    allocated += gain;
+  }
+  let remainder = Math.round(pool) - allocated;
+  const sorted = eligible.filter(k => cap[k] != null).sort((a, b) => (beforeRound[b]! % 1) - (beforeRound[a]! % 1));
+  for (const k of sorted) {
+    if (remainder <= 0) break;
+    const room = cap[k]! - result[k];
+    if (room > 0) { result[k]++; remainder--; }
+  }
+}
+
+// ── Strategy 2: Equilíbrio Tático — 60% pool to priority (proportional), 40% to others ──
+function strategyEquilibrioTatico(
+  card: PlayerCard,
+  priority: StatKey[],
+  protected_: StatKey[],
+): Record<StatKey, number> {
+  const current: Record<StatKey, number> = {} as Record<StatKey, number>;
+  const cap: Record<StatKey, number | null> = {} as Record<StatKey, number | null>;
+  for (const k of ALL_STATS) { current[k] = getCurrent(card, k); cap[k] = getMaxCap(card, k); }
+
+  const totalPool = ALL_STATS.reduce((s, k) => cap[k] != null ? s + (cap[k]! - current[k]) : s, 0);
+  const result: Record<StatKey, number> = { ...current };
+
+  const priEligible = priority.filter(k => cap[k] != null);
+  const otherEligible = ALL_STATS.filter(k => !priority.includes(k) && !protected_.includes(k) && cap[k] != null);
+
+  let priPool = priEligible.length > 0 ? Math.round(totalPool * 0.6) : 0;
+  let otherPool = totalPool - priPool;
+
+  // Don't over-allocate to priority if their room is small
+  const priRoom = priEligible.reduce((s, k) => s + (cap[k]! - current[k]), 0);
+  if (priPool > priRoom) { otherPool += priPool - priRoom; priPool = priRoom; }
+
+  distributeProportional(priPool, priEligible, current, cap, result);
+  distributeProportional(otherPool, otherEligible, current, cap, result);
+  return result;
+}
+
+// ── Strategy 3: Crescimento Geral — all non-protected share proportionally (no priority) ──
+function strategyCrescimentoGeral(
+  card: PlayerCard,
+  protected_: StatKey[],
+): Record<StatKey, number> {
+  const current: Record<StatKey, number> = {} as Record<StatKey, number>;
+  const cap: Record<StatKey, number | null> = {} as Record<StatKey, number | null>;
+  for (const k of ALL_STATS) { current[k] = getCurrent(card, k); cap[k] = getMaxCap(card, k); }
+
+  const totalPool = ALL_STATS.reduce((s, k) => cap[k] != null ? s + (cap[k]! - current[k]) : s, 0);
+  const result: Record<StatKey, number> = { ...current };
+
+  const eligible = ALL_STATS.filter(k => !protected_.includes(k) && cap[k] != null);
+  distributeProportional(totalPool, eligible, current, cap, result);
+  return result;
+}
+
+// ── Strategy definitions ───────────────────────────────────────────────────
+const STRATEGIES = [
+  {
+    id: "foco",
+    name: "Foco Total",
+    description: "Prioridades maximizadas primeiro. Restante distribuído nas demais.",
+    color: "#ef4444",
+    accent: "red",
+  },
+  {
+    id: "equilibrio",
+    name: "Equilíbrio Tático",
+    description: "60% do pool nas prioridades, 40% proporcional nos demais.",
+    color: "#3b82f6",
+    accent: "blue",
+  },
+  {
+    id: "geral",
+    name: "Crescimento Geral",
+    description: "Todos os atributos crescem proporcionalmente. Sem bônus de prioridade.",
+    color: "#22c55e",
+    accent: "green",
+  },
+] as const;
+
 // ── Simple stat bar ────────────────────────────────────────────────────────
 function StatBar({ label, value, max = 99, accent }: {
   label: string; value: number | null | undefined; max?: number; accent?: string;
@@ -203,8 +303,10 @@ const VARIANT_COLORS: Record<string, string> = {
 function GrowthPlanner({ card }: { card: PlayerCard }) {
   const [priority, setPriority] = useState<StatKey[]>([]);
   const [protected_, setProtected] = useState<StatKey[]>([]);
+  const [options, setOptions] = useState<Record<string, Record<StatKey, number>> | null>(null);
   const [planned, setPlanned] = useState<Record<StatKey, number> | null>(null);
-  const [step, setStep] = useState<"setup" | "result">("setup");
+  const [step, setStep] = useState<"setup" | "options" | "result">("setup");
+  const [chosenStrategy, setChosenStrategy] = useState<string | null>(null);
 
   const statsWithCap = ALL_STATS.filter(k => getMaxCap(card, k) != null);
 
@@ -219,8 +321,19 @@ function GrowthPlanner({ card }: { card: PlayerCard }) {
   }
 
   function calculate() {
-    const result = autoDistribute(card, priority, protected_);
-    setPlanned(result);
+    const computed = {
+      foco:       autoDistribute(card, priority, protected_),
+      equilibrio: strategyEquilibrioTatico(card, priority, protected_),
+      geral:      strategyCrescimentoGeral(card, protected_),
+    };
+    setOptions(computed);
+    setStep("options");
+  }
+
+  function chooseOption(strategyId: string) {
+    if (!options) return;
+    setPlanned(options[strategyId]);
+    setChosenStrategy(strategyId);
     setStep("result");
   }
 
@@ -247,7 +360,8 @@ function GrowthPlanner({ card }: { card: PlayerCard }) {
         </div>
       )}
 
-      {step === "setup" ? (
+      {/* ── Step 1: Setup ──────────────────────────────────────────────── */}
+      {step === "setup" && (
         <div className="space-y-5">
           <div className="bg-gray-900 border border-gray-800 rounded-2xl p-4 space-y-3">
             <div>
@@ -284,9 +398,9 @@ function GrowthPlanner({ card }: { card: PlayerCard }) {
           <div className="bg-gray-900 border border-gray-800 rounded-2xl p-4 space-y-3">
             <div>
               <h4 className="text-sm font-semibold text-white mb-0.5">
-                2. Protegidos <span className="text-gray-500 font-normal">(até 2 — mantidos no valor atual)</span>
+                2. Protegidos <span className="text-gray-500 font-normal">(até 2 — não recebem pontos)</span>
               </h4>
-              <p className="text-xs text-gray-600">Atributos que não podem receber menos do que já têm.</p>
+              <p className="text-xs text-gray-600">Atributos que devem permanecer no valor atual.</p>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {ALL_STATS.map(k => {
@@ -313,72 +427,172 @@ function GrowthPlanner({ card }: { card: PlayerCard }) {
             type="button"
             onClick={calculate}
             className="w-full py-3 bg-green-500 hover:bg-green-400 text-black font-bold rounded-xl text-sm transition-colors">
-            Calcular Distribuição →
+            Ver 3 Opções de Crescimento →
           </button>
         </div>
-      ) : planned ? (
+      )}
+
+      {/* ── Step 2: Options ─────────────────────────────────────────────── */}
+      {step === "options" && options && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between bg-gray-900 border border-gray-800 rounded-xl px-4 py-3">
-            <div>
-              <p className="text-xs text-gray-500 uppercase tracking-wide">Pontos alocados</p>
-              <p className="text-2xl font-bold text-white font-mono">{usedPool}
-                <span className="text-gray-500 text-sm font-normal"> / {totalPool}</span>
-              </p>
-            </div>
-            <div className="text-right">
-              <p className="text-xs text-gray-500 uppercase tracking-wide">Potencial usado</p>
-              <p className="text-xl font-bold font-mono"
-                style={{ color: usedPool >= totalPool * 0.9 ? "#22c55e" : "#f59e0b" }}>
-                {totalPool > 0 ? Math.round((usedPool / totalPool) * 100) : 0}%
-              </p>
-            </div>
-            <div className="h-12 border-l border-gray-800 mx-2" />
-            <button type="button" onClick={() => { setStep("setup"); setPlanned(null); }}
+          <div className="flex items-center justify-between">
+            <h4 className="text-sm font-semibold text-white">Escolha uma estratégia</h4>
+            <button type="button" onClick={() => setStep("setup")}
               className="text-xs text-gray-500 hover:text-gray-300 border border-gray-700 px-3 py-1.5 rounded-lg transition-colors">
-              ← Ajustar Escolhas
+              ← Ajustar
             </button>
           </div>
 
-          <div className="space-y-2">
-            {ALL_STATS.map(k => {
-              const cap = getMaxCap(card, k);
-              if (cap == null) return (
-                <div key={k} className="flex items-center justify-between px-3 py-2 rounded-lg bg-gray-900/50 border border-gray-800/50 opacity-50">
-                  <span className="text-sm text-gray-500">{STAT_LABELS[k].long}</span>
-                  <span className="font-mono text-sm text-gray-400">{getCurrent(card, k)} <span className="text-gray-700">— sem teto</span></span>
-                </div>
-              );
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {STRATEGIES.map(strategy => {
+              const dist = options[strategy.id];
+              const pts = statsWithCap.reduce((s, k) => s + (dist[k] - getCurrent(card, k)), 0);
               return (
-                <GrowthSlider
-                  key={k}
-                  stat={k}
-                  currentVal={getCurrent(card, k)}
-                  maxCap={cap}
-                  plannedVal={planned[k]}
-                  isProtected={protected_.includes(k)}
-                  isPriority={priority.includes(k)}
-                  poolUsed={usedPool}
-                  totalPool={totalPool}
-                  onManualChange={val => manualChange(k, val)}
-                />
+                <div key={strategy.id}
+                  className="rounded-2xl border p-4 flex flex-col gap-3 transition-colors"
+                  style={{ borderColor: `${strategy.color}40`, backgroundColor: `${strategy.color}08` }}>
+                  {/* Header */}
+                  <div>
+                    <div className="flex items-center gap-2 mb-1">
+                      <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: strategy.color }} />
+                      <span className="font-bold text-sm text-white">{strategy.name}</span>
+                    </div>
+                    <p className="text-[11px] text-gray-500 leading-tight">{strategy.description}</p>
+                  </div>
+
+                  {/* Stat projection */}
+                  <div className="space-y-1.5 flex-1">
+                    {ALL_STATS.map(k => {
+                      const cap = getMaxCap(card, k);
+                      const curr = getCurrent(card, k);
+                      const proj = dist[k];
+                      const gain = proj - curr;
+                      const isProtected = protected_.includes(k);
+                      const isPriority = priority.includes(k);
+                      return (
+                        <div key={k} className="flex items-center justify-between text-xs">
+                          <span className="text-gray-500 w-14 shrink-0">
+                            {STAT_LABELS[k].abr}
+                            {isPriority && <span className="ml-0.5 text-green-500">▲</span>}
+                            {isProtected && <span className="ml-0.5 text-blue-400">🔒</span>}
+                          </span>
+                          <div className="flex-1 mx-2 h-1 bg-gray-800 rounded-full overflow-hidden">
+                            {cap != null && (
+                              <div className="h-full rounded-full transition-all duration-300"
+                                style={{
+                                  width: `${(proj / cap) * 100}%`,
+                                  backgroundColor: strategy.color,
+                                  opacity: 0.75,
+                                }} />
+                            )}
+                          </div>
+                          <span className="font-mono font-bold text-white w-6 text-right">{proj > 0 ? proj : "—"}</span>
+                          {gain > 0 ? (
+                            <span className="font-mono text-[10px] ml-1 w-7 text-right" style={{ color: strategy.color }}>+{gain}</span>
+                          ) : (
+                            <span className="w-7 ml-1" />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Points used */}
+                  <div className="flex items-center justify-between text-xs pt-1 border-t border-gray-800">
+                    <span className="text-gray-600">Pontos alocados</span>
+                    <span className="font-mono font-bold" style={{ color: strategy.color }}>
+                      {pts} / {totalPool}
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => chooseOption(strategy.id)}
+                    className="w-full py-2 rounded-xl text-xs font-bold transition-colors"
+                    style={{ backgroundColor: strategy.color, color: strategy.id === "geral" ? "#000" : "#fff" }}>
+                    Escolher esta →
+                  </button>
+                </div>
               );
             })}
           </div>
-
-          {card.skills && card.skills.length > 0 && (
-            <div className="bg-gray-900 border border-gray-800 rounded-xl p-4">
-              <p className="text-xs text-gray-500 uppercase tracking-wide mb-2">Habilidades da Carta</p>
-              <div className="flex flex-wrap gap-1.5">
-                {card.skills.map(skill => (
-                  <span key={skill} className="px-2 py-1 bg-gray-800 border border-gray-700 rounded-md text-xs text-gray-300">
-                    {skill}
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
         </div>
-      ) : null}
+      )}
+
+      {/* ── Step 3: Result / fine-tune ──────────────────────────────────── */}
+      {step === "result" && planned && (() => {
+        const strategyInfo = STRATEGIES.find(s => s.id === chosenStrategy);
+        return (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between bg-gray-900 border border-gray-800 rounded-xl px-4 py-3">
+              <div>
+                <p className="text-xs text-gray-500 uppercase tracking-wide">Pontos alocados</p>
+                <p className="text-2xl font-bold text-white font-mono">{usedPool}
+                  <span className="text-gray-500 text-sm font-normal"> / {totalPool}</span>
+                </p>
+              </div>
+              {strategyInfo && (
+                <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-bold"
+                  style={{ borderColor: `${strategyInfo.color}50`, color: strategyInfo.color, backgroundColor: `${strategyInfo.color}12` }}>
+                  <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: strategyInfo.color }} />
+                  {strategyInfo.name}
+                </div>
+              )}
+              <div className="text-right">
+                <p className="text-xs text-gray-500 uppercase tracking-wide">Potencial usado</p>
+                <p className="text-xl font-bold font-mono"
+                  style={{ color: usedPool >= totalPool * 0.9 ? "#22c55e" : "#f59e0b" }}>
+                  {totalPool > 0 ? Math.round((usedPool / totalPool) * 100) : 0}%
+                </p>
+              </div>
+              <div className="h-12 border-l border-gray-800 mx-2" />
+              <button type="button" onClick={() => { setStep("options"); setPlanned(null); }}
+                className="text-xs text-gray-500 hover:text-gray-300 border border-gray-700 px-3 py-1.5 rounded-lg transition-colors">
+                ← Trocar
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              {ALL_STATS.map(k => {
+                const cap = getMaxCap(card, k);
+                if (cap == null) return (
+                  <div key={k} className="flex items-center justify-between px-3 py-2 rounded-lg bg-gray-900/50 border border-gray-800/50 opacity-50">
+                    <span className="text-sm text-gray-500">{STAT_LABELS[k].long}</span>
+                    <span className="font-mono text-sm text-gray-400">{getCurrent(card, k)} <span className="text-gray-700">— sem teto</span></span>
+                  </div>
+                );
+                return (
+                  <GrowthSlider
+                    key={k}
+                    stat={k}
+                    currentVal={getCurrent(card, k)}
+                    maxCap={cap}
+                    plannedVal={planned[k]}
+                    isProtected={protected_.includes(k)}
+                    isPriority={priority.includes(k)}
+                    poolUsed={usedPool}
+                    totalPool={totalPool}
+                    onManualChange={val => manualChange(k, val)}
+                  />
+                );
+              })}
+            </div>
+
+            {card.skills && card.skills.length > 0 && (
+              <div className="bg-gray-900 border border-gray-800 rounded-xl p-4">
+                <p className="text-xs text-gray-500 uppercase tracking-wide mb-2">Habilidades da Carta</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {card.skills.map(skill => (
+                    <span key={skill} className="px-2 py-1 bg-gray-800 border border-gray-700 rounded-md text-xs text-gray-300">
+                      {skill}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
     </div>
   );
 }

@@ -5,6 +5,7 @@ import { useGetPlayers, getGetPlayersQueryKey } from "@workspace/api-client-reac
 import { useDebounce } from "@/hooks/use-debounce";
 import { Search, Upload, ImagePlus, Loader2, Sparkles, Pencil, X, CheckCircle2, AlertCircle } from "lucide-react";
 import { toast } from "sonner";
+import { ApoloCard } from "@/components/ApoloCard";
 
 const BASE_URL = import.meta.env.BASE_URL ?? "/";
 const api = (path: string) => `${BASE_URL}api${path}`;
@@ -491,28 +492,72 @@ export default function SugerirCarta() {
 
       {/* ── My Submissions tab ──────────────────────────────────────────── */}
       {myTab ? (
-        <div className="space-y-3">
+        <div className="space-y-4">
           {mySubmissions.length === 0 ? (
             <div className="text-center py-12 text-gray-500">
               <p>Você ainda não enviou nenhuma sugestão.</p>
             </div>
           ) : mySubmissions.map(s => (
-            <div key={s.id} className="bg-gray-900 border border-gray-800 rounded-xl p-4 flex items-center justify-between gap-4">
-              <div className="flex items-center gap-3 min-w-0">
-                <span className="w-2.5 h-2.5 rounded-full flex-shrink-0"
-                  style={{ backgroundColor: VARIANT_COLORS[s.variant] ?? "#6b7280" }} />
-                <div className="min-w-0">
-                  <p className="text-white font-medium truncate">
-                    {s.playerName} <span className="text-gray-500 text-sm">· {s.playerClub}</span>
-                  </p>
-                  <p className="text-xs text-gray-500">{s.variant} · OVR {s.overall ?? "—"} · {new Date(s.createdAt).toLocaleDateString("pt-BR")}</p>
-                  {s.status === "rejected" && s.rejectionReason && (
-                    <p className="text-xs text-red-400 mt-0.5">Motivo: {s.rejectionReason}</p>
-                  )}
+            s.status === "approved" ? (
+              /* ── Approved: show ApoloCard ──────────────────────────────── */
+              <div key={s.id} className="bg-gray-900 border border-green-500/20 rounded-2xl p-4">
+                <div className="flex items-start gap-4 flex-col sm:flex-row">
+                  <div className="w-full sm:w-44 flex-shrink-0">
+                    <ApoloCard
+                      name={s.playerName}
+                      club={s.playerClub}
+                      position=""
+                      overall={s.overall ?? 0}
+                      variant={s.variant}
+                    />
+                  </div>
+                  <div className="flex-1 min-w-0 flex flex-col gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <StatusBadge status={s.status} />
+                      <span className="text-xs text-gray-500">
+                        {new Date(s.createdAt).toLocaleDateString("pt-BR")}
+                      </span>
+                    </div>
+                    <div>
+                      <p className="text-white font-semibold">{s.playerName}</p>
+                      <p className="text-sm text-gray-400">{s.playerClub}</p>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 text-xs">
+                      <span className="px-2 py-0.5 rounded-full border font-medium"
+                        style={{
+                          borderColor: `${VARIANT_COLORS[s.variant] ?? "#6b7280"}50`,
+                          color: VARIANT_COLORS[s.variant] ?? "#6b7280",
+                          backgroundColor: `${VARIANT_COLORS[s.variant] ?? "#6b7280"}12`,
+                        }}>
+                        {s.variant}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full border border-gray-700 text-gray-400">
+                        OVR {s.overall ?? "—"}
+                      </span>
+                    </div>
+                    <p className="text-xs text-green-400 mt-1">✓ Aprovada e publicada no catálogo</p>
+                  </div>
                 </div>
               </div>
-              <StatusBadge status={s.status} />
-            </div>
+            ) : (
+              /* ── Pending / Rejected: simple row ────────────────────────── */
+              <div key={s.id} className="bg-gray-900 border border-gray-800 rounded-xl p-4 flex items-center justify-between gap-4">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="w-2.5 h-2.5 rounded-full flex-shrink-0"
+                    style={{ backgroundColor: VARIANT_COLORS[s.variant] ?? "#6b7280" }} />
+                  <div className="min-w-0">
+                    <p className="text-white font-medium truncate">
+                      {s.playerName} <span className="text-gray-500 text-sm">· {s.playerClub}</span>
+                    </p>
+                    <p className="text-xs text-gray-500">{s.variant} · OVR {s.overall ?? "—"} · {new Date(s.createdAt).toLocaleDateString("pt-BR")}</p>
+                    {s.status === "rejected" && s.rejectionReason && (
+                      <p className="text-xs text-red-400 mt-0.5">Motivo: {s.rejectionReason}</p>
+                    )}
+                  </div>
+                </div>
+                <StatusBadge status={s.status} />
+              </div>
+            )
           ))}
         </div>
       ) : (
