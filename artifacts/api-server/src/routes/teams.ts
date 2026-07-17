@@ -245,27 +245,56 @@ Return ONLY the JSON object.`;
           ],
         },
       ],
-      config: { maxOutputTokens: 2048 },
+      // 8192 tokens: gemini-2.5-flash uses thinking tokens by default which eat
+      // into the output budget — 2048 was leaving only ~200 tokens for the JSON
+      // itself, causing truncation and parse failures.
+      config: { maxOutputTokens: 8192 },
     });
 
     const raw = response.text ?? "";
-    const cleaned = raw
-      .replace(/^```(?:json)?\s*/i, "")
-      .replace(/\s*```\s*$/, "")
-      .trim();
 
-    let parsed: { formation?: string | null; extractedPlayers?: { name: string; position: string }[] };
+    // ── Temporary debug log ───────────────────────────────────────────────────
+    console.log("[screenshot] raw Gemini response (first 800 chars):", raw.slice(0, 800));
+    // ─────────────────────────────────────────────────────────────────────────
+
+    // Robust extraction: find the outermost { ... } block, same as generateAiAnalysis.
+    // This handles Gemini prepending prose or wrapping in markdown code fences.
+    const firstBrace = raw.indexOf("{");
+    const lastBrace  = raw.lastIndexOf("}");
+
+    if (firstBrace === -1 || lastBrace === -1 || lastBrace <= firstBrace) {
+      console.error("[screenshot] no JSON object found in response. raw:", raw.slice(0, 400));
+      res.status(422).json({ error: "Could not parse AI response — no JSON object found", raw: raw.slice(0, 500) });
+      return;
+    }
+
+    const cleaned = raw.slice(firstBrace, lastBrace + 1);
+
+    let parsed: { formation?: string | null; extractedPlayers?: { name: string; position: string }[]; players?: { name: string; position: string }[] };
     try {
       parsed = JSON.parse(cleaned) as typeof parsed;
-    } catch {
+    } catch (parseErr) {
+      console.error("[screenshot] JSON.parse failed:", parseErr instanceof Error ? parseErr.message : parseErr);
+      console.error("[screenshot] cleaned snippet:", cleaned.slice(0, 400));
       res.status(422).json({ error: "Could not parse AI response", raw: raw.slice(0, 500) });
       return;
     }
 
-    const extractedPlayers = Array.isArray(parsed.extractedPlayers) ? parsed.extractedPlayers : [];
+    console.log("[screenshot] parsed formation:", parsed.formation);
+    console.log("[screenshot] parsed extractedPlayers count:", (parsed.extractedPlayers ?? parsed.players ?? []).length);
+
+    // Accept either "extractedPlayers" or "players" as the array key
+    const rawPlayers = Array.isArray(parsed.extractedPlayers)
+      ? parsed.extractedPlayers
+      : Array.isArray(parsed.players)
+        ? parsed.players
+        : [];
+
+    const extractedPlayers = rawPlayers.filter(p => p.name && typeof p.name === "string");
+
     res.json({
       formation: parsed.formation ?? null,
-      extractedPlayers: extractedPlayers.filter(p => p.name && typeof p.name === "string"),
+      extractedPlayers,
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Unknown error";
