@@ -54,11 +54,32 @@ function getMaxCap(card: PlayerCard, stat: StatKey): number | null {
   return card[maxKey(stat)] as number | null;
 }
 
-function hasGrowthData(card: PlayerCard): boolean {
-  return ALL_STATS.some(s => getMaxCap(card, s) != null);
+// Each non-capped stat gets an estimated ceiling: current + 12, bounded at 99.
+// Stats at 0 (missing data) don't get an estimate — they stay out of the pool.
+const ESTIMATED_CAP_BONUS = 12;
+
+function getEffectiveCap(card: PlayerCard, stat: StatKey): number | null {
+  const real = getMaxCap(card, stat);
+  if (real != null) return real;
+  const cur = getCurrent(card, stat);
+  if (cur <= 0) return null; // no stat data → skip entirely
+  return Math.min(99, cur + ESTIMATED_CAP_BONUS);
 }
 
-// ── Auto-distribution algorithm ────────────────────────────────────────────
+function isEstimatedCap(card: PlayerCard, stat: StatKey): boolean {
+  return getMaxCap(card, stat) == null && getCurrent(card, stat) > 0;
+}
+
+function cardHasAnyStats(card: PlayerCard): boolean {
+  return ALL_STATS.some(k => getCurrent(card, k) > 0);
+}
+
+function cardHasRealCaps(card: PlayerCard): boolean {
+  return ALL_STATS.some(k => getMaxCap(card, k) != null);
+}
+
+// ── Auto-distribution algorithm (Strategy 1: Foco Total) ──────────────────
+// Uses effective caps (real or estimated). `cap` is always a number here.
 function autoDistribute(
   card: PlayerCard,
   priority: StatKey[],
@@ -68,7 +89,7 @@ function autoDistribute(
   const cap: Record<StatKey, number | null> = {} as Record<StatKey, number | null>;
   for (const k of ALL_STATS) {
     current[k] = getCurrent(card, k);
-    cap[k] = getMaxCap(card, k);
+    cap[k] = getEffectiveCap(card, k); // null only if stat value is 0
   }
 
   let pool = ALL_STATS.reduce((s, k) => cap[k] != null ? s + (cap[k]! - current[k]) : s, 0);
@@ -146,7 +167,7 @@ function strategyEquilibrioTatico(
 ): Record<StatKey, number> {
   const current: Record<StatKey, number> = {} as Record<StatKey, number>;
   const cap: Record<StatKey, number | null> = {} as Record<StatKey, number | null>;
-  for (const k of ALL_STATS) { current[k] = getCurrent(card, k); cap[k] = getMaxCap(card, k); }
+  for (const k of ALL_STATS) { current[k] = getCurrent(card, k); cap[k] = getEffectiveCap(card, k); }
 
   const totalPool = ALL_STATS.reduce((s, k) => cap[k] != null ? s + (cap[k]! - current[k]) : s, 0);
   const result: Record<StatKey, number> = { ...current };
@@ -157,7 +178,6 @@ function strategyEquilibrioTatico(
   let priPool = priEligible.length > 0 ? Math.round(totalPool * 0.6) : 0;
   let otherPool = totalPool - priPool;
 
-  // Don't over-allocate to priority if their room is small
   const priRoom = priEligible.reduce((s, k) => s + (cap[k]! - current[k]), 0);
   if (priPool > priRoom) { otherPool += priPool - priRoom; priPool = priRoom; }
 
@@ -173,7 +193,7 @@ function strategyCrescimentoGeral(
 ): Record<StatKey, number> {
   const current: Record<StatKey, number> = {} as Record<StatKey, number>;
   const cap: Record<StatKey, number | null> = {} as Record<StatKey, number | null>;
-  for (const k of ALL_STATS) { current[k] = getCurrent(card, k); cap[k] = getMaxCap(card, k); }
+  for (const k of ALL_STATS) { current[k] = getCurrent(card, k); cap[k] = getEffectiveCap(card, k); }
 
   const totalPool = ALL_STATS.reduce((s, k) => cap[k] != null ? s + (cap[k]! - current[k]) : s, 0);
   const result: Record<StatKey, number> = { ...current };
@@ -237,10 +257,11 @@ function StatBar({ label, value, max = 99, accent }: {
 // ── Growth stat row with slider ────────────────────────────────────────────
 function GrowthSlider({
   stat, currentVal, maxCap, plannedVal, isProtected, isPriority, poolUsed, totalPool,
-  onManualChange,
+  isEstimated, onManualChange,
 }: {
   stat: StatKey; currentVal: number; maxCap: number; plannedVal: number;
   isProtected: boolean; isPriority: boolean; poolUsed: number; totalPool: number;
+  isEstimated?: boolean;
   onManualChange: (val: number) => void;
 }) {
   const gain = plannedVal - currentVal;
@@ -254,17 +275,22 @@ function GrowthSlider({
     <div className="rounded-xl border p-3 space-y-2 transition-colors"
       style={{ borderColor }}>
       <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           {isPriority && <span className="text-green-400 text-xs font-bold px-1.5 py-0.5 bg-green-500/10 rounded">▲ PRIORIDADE</span>}
           {isProtected && <span className="text-blue-400 text-xs font-bold px-1.5 py-0.5 bg-blue-500/10 rounded">🔒 PROTEGIDO</span>}
           <span className="font-semibold text-white text-sm">{STAT_LABELS[stat].short}</span>
+          {isEstimated && (
+            <span className="text-[9px] font-bold px-1 py-0.5 bg-amber-500/10 border border-amber-500/30 text-amber-400 rounded tracking-wide">
+              ~ estimado
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-3 text-sm font-mono">
           <span className="text-gray-500">{currentVal}</span>
           <span className="text-gray-600">→</span>
           <span className="font-bold text-white">{plannedVal}</span>
           <span className="text-gray-600">/</span>
-          <span className="text-gray-400">{maxCap}</span>
+          <span className={isEstimated ? "text-amber-400/70" : "text-gray-400"}>{maxCap}</span>
         </div>
       </div>
 
@@ -281,7 +307,7 @@ function GrowthSlider({
         <div className="flex justify-between text-xs text-gray-600">
           <span>atual: {currentVal}</span>
           {gain > 0 && <span className="text-green-400">+{gain} pts</span>}
-          <span>teto: {maxCap}</span>
+          <span>{isEstimated ? "teto ~" : "teto:"} {maxCap}</span>
         </div>
       </div>
 
@@ -308,7 +334,9 @@ function GrowthPlanner({ card }: { card: PlayerCard }) {
   const [step, setStep] = useState<"setup" | "options" | "result">("setup");
   const [chosenStrategy, setChosenStrategy] = useState<string | null>(null);
 
-  const statsWithCap = ALL_STATS.filter(k => getMaxCap(card, k) != null);
+  // Use effective caps (real or estimated) — excludes stats at 0
+  const statsWithEffectiveCap = ALL_STATS.filter(k => getEffectiveCap(card, k) != null);
+  const allEstimated = !cardHasRealCaps(card); // true = no admin caps at all
 
   function togglePriority(k: StatKey) {
     if (protected_.includes(k)) return;
@@ -339,11 +367,12 @@ function GrowthPlanner({ card }: { card: PlayerCard }) {
 
   function manualChange(stat: StatKey, val: number) {
     if (!planned) return;
-    setPlanned({ ...planned, [stat]: Math.max(getCurrent(card, stat), Math.min(val, getMaxCap(card, stat) ?? val)) });
+    const cap = getEffectiveCap(card, stat) ?? val;
+    setPlanned({ ...planned, [stat]: Math.max(getCurrent(card, stat), Math.min(val, cap)) });
   }
 
-  const totalPool = statsWithCap.reduce((s, k) => s + (getMaxCap(card, k)! - getCurrent(card, k)), 0);
-  const usedPool = planned ? statsWithCap.reduce((s, k) => s + (planned[k] - getCurrent(card, k)), 0) : 0;
+  const totalPool = statsWithEffectiveCap.reduce((s, k) => s + (getEffectiveCap(card, k)! - getCurrent(card, k)), 0);
+  const usedPool = planned ? statsWithEffectiveCap.reduce((s, k) => s + (planned[k] - getCurrent(card, k)), 0) : 0;
   const growthColor = card.growthType ? (GROWTH_COLORS[card.growthType] ?? "#6b7280") : "#6b7280";
 
   return (
@@ -363,6 +392,21 @@ function GrowthPlanner({ card }: { card: PlayerCard }) {
       {/* ── Step 1: Setup ──────────────────────────────────────────────── */}
       {step === "setup" && (
         <div className="space-y-5">
+
+          {/* Estimated cap notice */}
+          {allEstimated && (
+            <div className="flex items-start gap-3 px-4 py-3 bg-amber-500/8 border border-amber-500/25 rounded-xl">
+              <span className="text-amber-400 text-base leading-none mt-0.5">~</span>
+              <div>
+                <p className="text-xs font-semibold text-amber-300">Teto estimado</p>
+                <p className="text-[11px] text-amber-400/70 mt-0.5 leading-snug">
+                  Esta carta ainda não tem teto real cadastrado. O planejador usa uma estimativa de +{ESTIMATED_CAP_BONUS} pts por atributo.
+                  Os resultados são aproximados — o admin pode adicionar os valores reais a qualquer momento.
+                </p>
+              </div>
+            </div>
+          )}
+
           <div className="bg-gray-900 border border-gray-800 rounded-2xl p-4 space-y-3">
             <div>
               <h4 className="text-sm font-semibold text-white mb-0.5">
@@ -372,10 +416,12 @@ function GrowthPlanner({ card }: { card: PlayerCard }) {
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {ALL_STATS.map(k => {
-                const hasCap = getMaxCap(card, k) != null;
+                const effCap = getEffectiveCap(card, k);
+                const hasCap = effCap != null;
+                const isEstimated = hasCap && isEstimatedCap(card, k);
                 const isSelected = priority.includes(k);
-                const isProtected = protected_.includes(k);
-                const disabled = !hasCap || isProtected || (!isSelected && priority.length >= 3);
+                const isProtectedStat = protected_.includes(k);
+                const disabled = !hasCap || isProtectedStat || (!isSelected && priority.length >= 3);
                 return (
                   <button key={k} type="button"
                     onClick={() => togglePriority(k)}
@@ -387,7 +433,11 @@ function GrowthPlanner({ card }: { card: PlayerCard }) {
                     <span className="font-medium">{STAT_LABELS[k].short}</span>
                     <div className="text-right text-xs">
                       <div className="font-mono">{getCurrent(card, k)}</div>
-                      {hasCap && <div className="text-gray-600">/{getMaxCap(card, k)}</div>}
+                      {hasCap && (
+                        <div className={isEstimated ? "text-amber-500/60" : "text-gray-600"}>
+                          {isEstimated ? "~" : ""}/{effCap}
+                        </div>
+                      )}
                     </div>
                   </button>
                 );
@@ -443,10 +493,16 @@ function GrowthPlanner({ card }: { card: PlayerCard }) {
             </button>
           </div>
 
+          {allEstimated && (
+            <p className="text-[11px] text-amber-400/60 flex items-center gap-1">
+              <span>~</span> Projeções baseadas em teto estimado (+{ESTIMATED_CAP_BONUS} pts/atributo)
+            </p>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             {STRATEGIES.map(strategy => {
               const dist = options[strategy.id];
-              const pts = statsWithCap.reduce((s, k) => s + (dist[k] - getCurrent(card, k)), 0);
+              const pts = statsWithEffectiveCap.reduce((s, k) => s + (dist[k] - getCurrent(card, k)), 0);
               return (
                 <div key={strategy.id}
                   className="rounded-2xl border p-4 flex flex-col gap-3 transition-colors"
@@ -463,26 +519,28 @@ function GrowthPlanner({ card }: { card: PlayerCard }) {
                   {/* Stat projection */}
                   <div className="space-y-1.5 flex-1">
                     {ALL_STATS.map(k => {
-                      const cap = getMaxCap(card, k);
+                      const effCap = getEffectiveCap(card, k);
                       const curr = getCurrent(card, k);
                       const proj = dist[k];
                       const gain = proj - curr;
-                      const isProtected = protected_.includes(k);
+                      const isProtectedStat = protected_.includes(k);
                       const isPriority = priority.includes(k);
+                      const estimated = isEstimatedCap(card, k);
                       return (
                         <div key={k} className="flex items-center justify-between text-xs">
-                          <span className="text-gray-500 w-14 shrink-0">
+                          <span className={`w-14 shrink-0 ${curr > 0 ? "text-gray-500" : "text-gray-700"}`}>
                             {STAT_LABELS[k].abr}
                             {isPriority && <span className="ml-0.5 text-green-500">▲</span>}
-                            {isProtected && <span className="ml-0.5 text-blue-400">🔒</span>}
+                            {isProtectedStat && <span className="ml-0.5 text-blue-400">🔒</span>}
+                            {estimated && <span className="ml-0.5 text-amber-500/60">~</span>}
                           </span>
                           <div className="flex-1 mx-2 h-1 bg-gray-800 rounded-full overflow-hidden">
-                            {cap != null && (
+                            {effCap != null && curr > 0 && (
                               <div className="h-full rounded-full transition-all duration-300"
                                 style={{
-                                  width: `${(proj / cap) * 100}%`,
+                                  width: `${(proj / effCap) * 100}%`,
                                   backgroundColor: strategy.color,
-                                  opacity: 0.75,
+                                  opacity: estimated ? 0.5 : 0.75,
                                 }} />
                             )}
                           </div>
@@ -554,11 +612,12 @@ function GrowthPlanner({ card }: { card: PlayerCard }) {
 
             <div className="space-y-2">
               {ALL_STATS.map(k => {
-                const cap = getMaxCap(card, k);
-                if (cap == null) return (
-                  <div key={k} className="flex items-center justify-between px-3 py-2 rounded-lg bg-gray-900/50 border border-gray-800/50 opacity-50">
-                    <span className="text-sm text-gray-500">{STAT_LABELS[k].long}</span>
-                    <span className="font-mono text-sm text-gray-400">{getCurrent(card, k)} <span className="text-gray-700">— sem teto</span></span>
+                const effCap = getEffectiveCap(card, k);
+                // stat has no value at all — skip (no data, no estimate)
+                if (effCap == null) return (
+                  <div key={k} className="flex items-center justify-between px-3 py-2 rounded-lg bg-gray-900/50 border border-gray-800/50 opacity-40">
+                    <span className="text-sm text-gray-600">{STAT_LABELS[k].long}</span>
+                    <span className="font-mono text-sm text-gray-700">—</span>
                   </div>
                 );
                 return (
@@ -566,10 +625,11 @@ function GrowthPlanner({ card }: { card: PlayerCard }) {
                     key={k}
                     stat={k}
                     currentVal={getCurrent(card, k)}
-                    maxCap={cap}
+                    maxCap={effCap}
                     plannedVal={planned[k]}
                     isProtected={protected_.includes(k)}
                     isPriority={priority.includes(k)}
+                    isEstimated={isEstimatedCap(card, k)}
                     poolUsed={usedPool}
                     totalPool={totalPool}
                     onManualChange={val => manualChange(k, val)}
@@ -812,13 +872,12 @@ export default function Ficha() {
                 </div>
               </div>
 
-              {/* Growth Planner (only when card has cap data) */}
-              {hasGrowthData(activeCard) ? (
+              {/* Growth Planner — works on any card with stats (uses estimated caps when real ones are absent) */}
+              {cardHasAnyStats(activeCard) ? (
                 <GrowthPlanner key={`${activeCard.id}-${activeCard.variant}`} card={activeCard} />
               ) : (
                 <div className="mt-4 text-center py-8 border border-dashed border-gray-800 rounded-xl text-gray-600 text-sm">
-                  <p>Esta carta ainda não tem dados de teto cadastrados.</p>
-                  <p className="text-xs mt-1">O admin pode adicionar os valores máximos ao editar a carta.</p>
+                  <p>Esta carta ainda não tem atributos cadastrados.</p>
                 </div>
               )}
             </div>
