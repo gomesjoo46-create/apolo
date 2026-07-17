@@ -46,34 +46,105 @@ interface AnalysisResult {
 
 interface ExtractedPlayer { name: string; position: string; }
 
-// ── Web Speech API TTS ────────────────────────────────────────────────────────
-function useTTS() {
-  const [speaking, setSpeaking] = useState(false);
-  const supported = typeof window !== "undefined" && "speechSynthesis" in window;
+// ── Google Cloud TTS (Neural2 pt-BR) ─────────────────────────────────────────
+//
+// Splits text at sentence boundaries into ≤4500-char chunks, fetches each
+// chunk from the /api/tts backend (which calls GCP Neural2), and plays them
+// sequentially so the full analysis is always read without cutting off.
 
-  const speak = useCallback((text: string) => {
-    if (!supported) return;
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang  = "pt-BR";
-    utterance.rate  = 0.92;
-    utterance.pitch = 1;
-    const voices = window.speechSynthesis.getVoices();
-    const ptVoice = voices.find(v => v.lang.startsWith("pt"));
-    if (ptVoice) utterance.voice = ptVoice;
-    utterance.onstart = () => setSpeaking(true);
-    utterance.onend   = () => setSpeaking(false);
-    utterance.onerror = () => setSpeaking(false);
-    window.speechSynthesis.speak(utterance);
-  }, [supported]);
+const TTS_CHUNK_SIZE = 4500;
+const TTS_VOICE      = "pt-BR-Neural2-C"; // clear, natural Brazilian Portuguese
+
+/** Split at sentence endings, keeping chunks under TTS_CHUNK_SIZE chars. */
+function splitIntoChunks(text: string): string[] {
+  // Split on sentence-ending punctuation followed by whitespace
+  const sentences = text.match(/[^.!?…]+[.!?…]+\s*/g) ?? [text];
+  const chunks: string[] = [];
+  let current = "";
+
+  for (const s of sentences) {
+    if ((current + s).length > TTS_CHUNK_SIZE && current.trim()) {
+      chunks.push(current.trim());
+      current = s;
+    } else {
+      current += s;
+    }
+  }
+  if (current.trim()) chunks.push(current.trim());
+  return chunks.length > 0 ? chunks : [text];
+}
+
+function useTTS() {
+  const [loading, setLoading]     = useState(false); // fetching audio from API
+  const [speaking, setSpeaking]   = useState(false); // audio is actively playing
+  const [error, setError]         = useState<string | null>(null);
+  const abortRef                  = useRef(false);
+  const currentAudioRef           = useRef<HTMLAudioElement | null>(null);
 
   const stop = useCallback(() => {
-    if (!supported) return;
-    window.speechSynthesis.cancel();
+    abortRef.current = true;
+    if (currentAudioRef.current) {
+      currentAudioRef.current.pause();
+      currentAudioRef.current.src = "";
+      currentAudioRef.current = null;
+    }
+    setLoading(false);
     setSpeaking(false);
-  }, [supported]);
+  }, []);
 
-  return { speak, stop, speaking, supported };
+  const speak = useCallback(async (text: string) => {
+    stop();
+    abortRef.current = false;
+    setLoading(true);
+    setError(null);
+
+    const chunks = splitIntoChunks(text);
+
+    try {
+      for (const chunk of chunks) {
+        if (abortRef.current) break;
+
+        // Fetch this chunk's audio from the backend (GCP Neural2)
+        const resp = await fetch(api("/tts"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: chunk, voice: TTS_VOICE }),
+        });
+
+        if (abortRef.current) break;
+
+        if (!resp.ok) {
+          const err = (await resp.json().catch(() => ({ error: resp.statusText }))) as { error?: string };
+          throw new Error(err.error ?? `HTTP ${resp.status}`);
+        }
+
+        const { audioContent } = await resp.json() as { audioContent: string };
+        if (abortRef.current) break;
+
+        // Switch to "speaking" state on first successful audio chunk
+        setLoading(false);
+        setSpeaking(true);
+
+        await new Promise<void>((resolve, reject) => {
+          const audio = new Audio(`data:audio/mp3;base64,${audioContent}`);
+          currentAudioRef.current = audio;
+          audio.onended  = () => resolve();
+          audio.onerror  = () => reject(new Error("Erro na reprodução do áudio"));
+          audio.play().catch(reject);
+        });
+      }
+    } catch (err) {
+      if (!abortRef.current) {
+        setError(err instanceof Error ? err.message : "Erro na leitura");
+      }
+    } finally {
+      if (!abortRef.current) { setLoading(false); setSpeaking(false); }
+      currentAudioRef.current = null;
+    }
+  }, [stop]);
+
+  const active = loading || speaking;
+  return { speak, stop, speaking, loading, active, supported: true, error };
 }
 
 // ── Player picker dialog ──────────────────────────────────────────────────────
@@ -305,17 +376,19 @@ function AnalysisSection({
 
 // ── TTS button ────────────────────────────────────────────────────────────────
 function TTSButton({ text, tts }: { text: string; tts: ReturnType<typeof useTTS> }) {
-  if (!tts.supported) return null;
   return (
     <button
-      onClick={() => tts.speaking ? tts.stop() : tts.speak(text)}
-      className={`flex items-center gap-2 text-xs font-bold px-3 py-2 rounded-lg border transition-all ${
-        tts.speaking
+      onClick={() => tts.active ? tts.stop() : tts.speak(text)}
+      disabled={tts.loading && !tts.speaking}
+      className={`flex items-center gap-2 text-xs font-bold px-3 py-2 rounded-lg border transition-all disabled:opacity-60 ${
+        tts.active
           ? "border-primary/50 bg-primary/10 text-primary"
           : "border-card-border text-muted-foreground hover:border-primary/40 hover:text-white"
       }`}
     >
-      {tts.speaking ? (
+      {tts.loading ? (
+        <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Preparando…</>
+      ) : tts.speaking ? (
         <><VolumeX className="w-3.5 h-3.5" /> Parar Leitura</>
       ) : (
         <><Volume2 className="w-3.5 h-3.5" /> Ouvir Análise</>
@@ -551,12 +624,19 @@ export default function Analise() {
             <div className="bg-card border border-primary/30 rounded-xl overflow-hidden shadow-[0_0_24px_rgba(34,197,94,0.12)]">
 
               {/* Report header */}
-              <div className="bg-primary/8 border-b border-primary/20 px-5 py-4 flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <BrainCircuit className="w-4 h-4 text-primary" />
-                  <h3 className="font-black text-sm uppercase tracking-widest text-primary">Relatório APOLO</h3>
+              <div className="bg-primary/8 border-b border-primary/20 px-5 py-4">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <BrainCircuit className="w-4 h-4 text-primary" />
+                    <h3 className="font-black text-sm uppercase tracking-widest text-primary">Relatório APOLO</h3>
+                  </div>
+                  <TTSButton text={ttsText} tts={tts} />
                 </div>
-                <TTSButton text={ttsText} tts={tts} />
+                {tts.error && (
+                  <p className="mt-2 text-[11px] text-red-400/80 font-mono">
+                    Voz: {tts.error}
+                  </p>
+                )}
               </div>
 
               <div className="p-5 space-y-5">

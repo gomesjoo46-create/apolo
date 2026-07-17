@@ -9,6 +9,7 @@ import adminRouter from "./admin";
 import authRouter from "./auth";
 import suggestionsRouter from "./suggestions";
 import cardsRouter from "./cards";
+import ttsRouter from "./tts";
 
 const router: IRouter = Router();
 
@@ -22,5 +23,6 @@ router.use(formationsRouter);
 router.use(catalogRouter);
 router.use(teamsRouter);
 router.use(adminRouter);
+router.use(ttsRouter);
 
 export default router;
