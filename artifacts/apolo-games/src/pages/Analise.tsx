@@ -533,6 +533,16 @@ export default function Analise() {
                   Gemini está gerando sua análise tática…
                 </p>
               )}
+              {analyzeTeam.isError && (
+                <div className="bg-red-950/40 border border-red-500/30 rounded-lg px-4 py-3 text-sm">
+                  <p className="font-semibold text-red-400 mb-1">Erro ao analisar</p>
+                  <p className="text-red-300/80 font-mono text-xs break-all">
+                    {analyzeTeam.error instanceof Error
+                      ? analyzeTeam.error.message
+                      : "Erro desconhecido"}
+                  </p>
+                </div>
+              )}
             </div>
           </div>
 
@@ -639,6 +649,12 @@ export default function Analise() {
                 ) : (
                   /* Fallback: heuristic only (Gemini unavailable) */
                   <div className="space-y-3 pt-2 border-t border-card-border">
+                    <div className="flex items-center gap-2 px-3 py-2 bg-amber-500/8 border border-amber-500/20 rounded-lg">
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
+                      <p className="text-[11px] text-amber-400/80">
+                        Análise de IA indisponível — exibindo dados calculados
+                      </p>
+                    </div>
                     {analysis.strengths.length > 0 && (
                       <AnalysisSection icon={<Star className="w-full h-full" />} title="Pontos Fortes" accentColor="#22c55e">
                         <ul className="space-y-1">
