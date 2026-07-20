@@ -156,11 +156,12 @@ function emptyDetailedStats(): Record<DetailedStatField, string> {
 // ── Sub-components ─────────────────────────────────────────────────────────────
 
 function NumInput({
-  label, value, onChange, required, highlight, placeholder,
+  label, value, onChange, required, highlight, placeholder, min, max,
 }: {
   label: string; value: string;
   onChange: (v: string) => void;
   required?: boolean; highlight?: boolean; placeholder?: string;
+  min?: number; max?: number;
 }) {
   return (
     <div className="flex flex-col gap-1">
@@ -168,7 +169,11 @@ function NumInput({
         {label}{required && <span className="text-red-400 ml-0.5">*</span>}
       </label>
       <input
-        type="number" min={1} max={99} value={value} required={required}
+        type="number"
+        min={min}
+        max={max}
+        value={value}
+        required={required}
         onChange={e => onChange(e.target.value)}
         placeholder={placeholder ?? "—"}
         className={`w-full bg-gray-900 border rounded-lg px-3 py-2 text-sm text-white focus:outline-none transition-colors ${
@@ -500,7 +505,6 @@ export default function SugerirCarta() {
   );
   const [growthType, setGrowthType] = useState<string>("");
   const [skills, setSkills] = useState<string[]>([]);
-  const [screenshotUrl, setScreenshotUrl] = useState("");
 
   // Individual stats
   const [attacking,  setAttacking]  = useState<Record<AttackingField,  string>>(
@@ -599,7 +603,7 @@ export default function SugerirCarta() {
     setSelectedPlayer(null); setSearch("");
     setStats(Object.fromEntries(STAT_FIELDS.map(f => [f, ""])) as Record<StatField, string>);
     setMaxStats(Object.fromEntries(STAT_FIELDS.map(f => [f, ""])) as Record<StatField, string>);
-    setGrowthType(""); setSkills([]); setScreenshotUrl(""); setVariant("Destaque");
+    setGrowthType(""); setSkills([]); setVariant("Destaque");
     setAttacking(Object.fromEntries(ATTACKING_FIELDS.map(f => [f, ""])) as Record<AttackingField, string>);
     setAthletic(Object.fromEntries(ATHLETIC_FIELDS.map(f => [f, ""])) as Record<AthleticField, string>);
     setDefensive(Object.fromEntries(DEFENSIVE_FIELDS.map(f => [f, ""])) as Record<DefensiveField, string>);
@@ -619,7 +623,6 @@ export default function SugerirCarta() {
         variant,
         growthType: growthType || null,
         skills,
-        screenshotUrl: screenshotUrl || null,
       };
 
       // Aggregate stats
@@ -905,7 +908,10 @@ export default function SugerirCarta() {
                     {STAT_FIELDS.map(f => (
                       <NumInput key={f} label={STAT_LABELS[f]} value={stats[f]}
                         onChange={v => setStats(p => ({ ...p, [f]: v }))}
-                        required={f === "overall"} highlight={aiAggrFields.has(f)} />
+                        required={f === "overall"}
+                        min={f === "overall" ? 1 : undefined}
+                        max={f === "overall" ? 99 : undefined}
+                        highlight={aiAggrFields.has(f)} />
                     ))}
                   </div>
                 </div>
@@ -948,22 +954,15 @@ export default function SugerirCarta() {
                 </div>
               </section>
 
-              {/* Step 6: Skills + screenshot */}
+              {/* Step 6: Skills */}
               <section className="bg-gray-900 border border-gray-800 rounded-2xl p-5 space-y-5">
                 <h2 className="text-sm font-semibold text-gray-300 uppercase tracking-widest flex items-center gap-2">
-                  6. Habilidades e Comprovação
+                  6. Habilidades
                   {aiResult && skills.length > 0 && (
                     <span className="text-[10px] font-medium px-1.5 py-0.5 bg-green-500/15 text-green-400 rounded-full border border-green-500/20">✦ IA</span>
                   )}
                 </h2>
                 <SkillsInput value={skills} onChange={setSkills} />
-                <div>
-                  <label className="text-xs text-gray-400 uppercase tracking-wide block mb-1.5">URL do Print (opcional)</label>
-                  <input type="url" value={screenshotUrl} onChange={e => setScreenshotUrl(e.target.value)}
-                    placeholder="https://…"
-                    className="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2.5 text-sm text-white focus:border-green-500 focus:outline-none" />
-                  <p className="text-xs text-gray-600 mt-1">Cole o link de um print do jogo como comprovação.</p>
-                </div>
               </section>
 
               <button type="submit" disabled={submitting || !selectedPlayer}
