@@ -7,7 +7,7 @@ import type { Request, Response } from "express";
 const router = Router();
 
 const VALID_SUGGESTION_VARIANTS = [
-  "Destaque", "Big Time", "Show Time", "Épico", "Lenda", "Contrato Selecionado",
+  "Base", "Destaque", "Big Time", "Show Time", "Épico", "Lenda", "Contrato Selecionado",
 ] as const;
 
 const num = (v: unknown) => (v != null && v !== "" ? Number(v) : null);
@@ -19,7 +19,7 @@ router.post("/suggestions", requireAuth, async (req: Request, res: Response): Pr
   const {
     playerId, variant, overall, pace, shooting, passing, dribbling, defending, physical,
     growthType, maxPace, maxShooting, maxPassing, maxDribbling, maxDefending, maxPhysical,
-    skills, screenshotUrl,
+    skills, screenshotUrl, detailedStats,
   } = (req.body ?? {}) as Record<string, unknown>;
 
   if (!playerId || !variant) {
@@ -63,6 +63,7 @@ router.post("/suggestions", requireAuth, async (req: Request, res: Response): Pr
       maxPhysical: num(maxPhysical),
       skills: Array.isArray(skills) ? (skills as string[]) : [],
       screenshotUrl: (screenshotUrl as string | null) ?? null,
+      detailedStats: (detailedStats != null && typeof detailedStats === "object") ? detailedStats : null,
       status: "pending",
     })
     .returning();

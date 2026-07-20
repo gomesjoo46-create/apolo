@@ -1,4 +1,4 @@
-import { pgTable, text, serial, integer, timestamp } from "drizzle-orm/pg-core";
+import { pgTable, text, serial, integer, timestamp, jsonb } from "drizzle-orm/pg-core";
 import { playersTable } from "./players";
 import { usersTable } from "./users";
 
@@ -31,6 +31,7 @@ export const cardSuggestionsTable = pgTable("card_suggestions", {
   maxPhysical: integer("max_physical"),
   skills: text("skills").array(),
   screenshotUrl: text("screenshot_url"),
+  detailedStats: jsonb("detailed_stats"),
   status: text("status").notNull().default("pending"),
   rejectionReason: text("rejection_reason"),
   reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
