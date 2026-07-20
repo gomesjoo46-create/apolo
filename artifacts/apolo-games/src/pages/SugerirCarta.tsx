@@ -11,7 +11,7 @@ const BASE_URL = import.meta.env.BASE_URL ?? "/";
 const api = (path: string) => `${BASE_URL}api${path}`;
 
 const SUGGESTION_VARIANTS = [
-  "Destaque", "Big Time", "Show Time", "Épico", "Lenda", "Contrato Selecionado",
+  "Base", "Destaque", "Big Time", "Show Time", "Épico", "Lenda", "Contrato Selecionado",
 ] as const;
 
 const GROWTH_TYPES = ["Explosivo", "Equilibrado", "Fixo"] as const;
