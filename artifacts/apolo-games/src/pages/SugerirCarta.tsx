@@ -592,8 +592,23 @@ export default function SugerirCarta() {
       });
     }
 
-    // Pre-fill player search with AI-detected name
-    if (result.playerName) setSearch(result.playerName);
+    // Pre-fill player search with AI-detected name + auto-select first match
+    if (result.playerName) {
+      setSearch(result.playerName);
+      void (async () => {
+        try {
+          const res = await fetch(api(`/players?search=${encodeURIComponent(result.playerName)}&limit=5`));
+          const data = await res.json() as { players?: { id: number; name: string; club: string }[] };
+          const match = data.players?.[0];
+          if (match) {
+            setSelectedPlayer({ id: match.id, name: match.name, club: match.club });
+            setSearch("");
+          }
+        } catch {
+          // silencioso — usuário pode buscar manualmente
+        }
+      })();
+    }
 
     setFlowStep("form");
   }
