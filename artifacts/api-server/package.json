@@ -9,7 +9,9 @@
     "start": "node --enable-source-maps ./dist/index.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "build:import": "node build-import.mjs",
-    "import": "node build-import.mjs && node dist/run-import.mjs"
+    "import": "node build-import.mjs && node dist/run-import.mjs",
+    "build:sync": "node build-sync.mjs",
+    "sync": "node build-sync.mjs && node dist/run-sync.mjs"
   },
   "dependencies": {
     "@workspace/api-zod": "workspace:*",
