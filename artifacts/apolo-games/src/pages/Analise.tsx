@@ -46,105 +46,67 @@ interface AnalysisResult {
 
 interface ExtractedPlayer { name: string; position: string; }
 
-// ── Google Cloud TTS (Neural2 pt-BR) ─────────────────────────────────────────
+// ── Web Speech API TTS (pt-BR nativo do browser) ─────────────────────────────
 //
-// Splits text at sentence boundaries into ≤4500-char chunks, fetches each
-// chunk from the /api/tts backend (which calls GCP Neural2), and plays them
-// sequentially so the full analysis is always read without cutting off.
+// Usa window.speechSynthesis — nativo, sem API key, sem backend.
+// Prefere vozes pt-BR quando disponíveis; fallback para qualquer voz pt-*.
 
-const TTS_CHUNK_SIZE = 4500;
-const TTS_VOICE      = "pt-BR-Neural2-C"; // clear, natural Brazilian Portuguese
-
-/** Split at sentence endings, keeping chunks under TTS_CHUNK_SIZE chars. */
-function splitIntoChunks(text: string): string[] {
-  // Split on sentence-ending punctuation followed by whitespace
-  const sentences = text.match(/[^.!?…]+[.!?…]+\s*/g) ?? [text];
-  const chunks: string[] = [];
-  let current = "";
-
-  for (const s of sentences) {
-    if ((current + s).length > TTS_CHUNK_SIZE && current.trim()) {
-      chunks.push(current.trim());
-      current = s;
-    } else {
-      current += s;
-    }
-  }
-  if (current.trim()) chunks.push(current.trim());
-  return chunks.length > 0 ? chunks : [text];
+function pickVoice(): SpeechSynthesisVoice | null {
+  const voices = window.speechSynthesis.getVoices();
+  return (
+    voices.find(v => v.lang === "pt-BR") ??
+    voices.find(v => v.lang.startsWith("pt")) ??
+    null
+  );
 }
 
 function useTTS() {
-  const [loading, setLoading]     = useState(false); // fetching audio from API
-  const [speaking, setSpeaking]   = useState(false); // audio is actively playing
-  const [error, setError]         = useState<string | null>(null);
-  const abortRef                  = useRef(false);
-  const currentAudioRef           = useRef<HTMLAudioElement | null>(null);
+  const [speaking, setSpeaking] = useState(false);
+  const [error, setError]       = useState<string | null>(null);
+  const supported = typeof window !== "undefined" && "speechSynthesis" in window;
 
   const stop = useCallback(() => {
-    abortRef.current = true;
-    if (currentAudioRef.current) {
-      currentAudioRef.current.pause();
-      currentAudioRef.current.src = "";
-      currentAudioRef.current = null;
-    }
-    setLoading(false);
+    if (supported) window.speechSynthesis.cancel();
     setSpeaking(false);
-  }, []);
+  }, [supported]);
 
-  const speak = useCallback(async (text: string) => {
+  const speak = useCallback((text: string) => {
+    if (!supported) { setError("Seu browser não suporta leitura em voz."); return; }
     stop();
-    abortRef.current = false;
-    setLoading(true);
     setError(null);
 
-    const chunks = splitIntoChunks(text);
+    // speechSynthesis.getVoices() pode estar vazio na primeira chamada —
+    // aguarda o evento voiceschanged se necessário.
+    const doSpeak = () => {
+      const utt = new SpeechSynthesisUtterance(text);
+      const voice = pickVoice();
+      if (voice) utt.voice = voice;
+      utt.lang  = "pt-BR";
+      utt.rate  = 0.95;
+      utt.pitch = 1.0;
 
-    try {
-      for (const chunk of chunks) {
-        if (abortRef.current) break;
-
-        // Fetch this chunk's audio from the backend (GCP Neural2)
-        const resp = await fetch(api("/tts"), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text: chunk, voice: TTS_VOICE }),
-        });
-
-        if (abortRef.current) break;
-
-        if (!resp.ok) {
-          const err = (await resp.json().catch(() => ({ error: resp.statusText }))) as { error?: string };
-          throw new Error(err.error ?? `HTTP ${resp.status}`);
+      utt.onstart = () => setSpeaking(true);
+      utt.onend   = () => setSpeaking(false);
+      utt.onerror = (e) => {
+        // "interrupted" acontece quando stop() cancela — não é erro real
+        if (e.error !== "interrupted") {
+          setError("Erro na leitura em voz.");
+          setSpeaking(false);
         }
+      };
+      window.speechSynthesis.speak(utt);
+    };
 
-        const { audioContent } = await resp.json() as { audioContent: string };
-        if (abortRef.current) break;
-
-        // Switch to "speaking" state on first successful audio chunk
-        setLoading(false);
-        setSpeaking(true);
-
-        await new Promise<void>((resolve, reject) => {
-          const audio = new Audio(`data:audio/mp3;base64,${audioContent}`);
-          currentAudioRef.current = audio;
-          audio.onended  = () => resolve();
-          audio.onerror  = () => reject(new Error("Erro na reprodução do áudio"));
-          audio.play().catch(reject);
-        });
-      }
-    } catch (err) {
-      if (!abortRef.current) {
-        setError(err instanceof Error ? err.message : "Erro na leitura");
-      }
-    } finally {
-      if (!abortRef.current) { setLoading(false); setSpeaking(false); }
-      currentAudioRef.current = null;
+    if (window.speechSynthesis.getVoices().length > 0) {
+      doSpeak();
+    } else {
+      window.speechSynthesis.addEventListener("voiceschanged", doSpeak, { once: true });
     }
-  }, [stop]);
+  }, [supported, stop]);
 
-  const active = loading || speaking;
-  return { speak, stop, speaking, loading, active, supported: true, error };
+  const active = speaking;
+  const loading = false;
+  return { speak, stop, speaking, loading, active, supported, error };
 }
 
 // ── Player picker dialog ──────────────────────────────────────────────────────
