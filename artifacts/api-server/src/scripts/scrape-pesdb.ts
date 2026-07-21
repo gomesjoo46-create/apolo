@@ -75,10 +75,8 @@ async function get(url: string, retries = 4): Promise<string | null> {
       });
 
       if (res.status === 429 || res.status === 503) {
-        const wait = (attempt + 1) * 30_000; // 30s, 60s, 90s, 120s
-        status.statusMsg = `Rate limited (${res.status}) — aguardando ${wait / 1000}s…`;
-        await sleep(wait);
-        status.statusMsg = "";
+        const wait = (attempt + 1) * 30_000;
+        await sleepWithCountdown(wait, `Rate limit (${res.status})`);
         continue;
       }
 
@@ -88,10 +86,8 @@ async function get(url: string, retries = 4): Promise<string | null> {
 
       // pesdb returns 200 with a plain text rate-limit message
       if (text.toLowerCase().includes(RATE_LIMIT_MSG)) {
-        const wait = (attempt + 1) * 45_000; // 45s, 90s, 135s, 180s
-        status.statusMsg = `Rate limit do pesdb — aguardando ${wait / 1000}s antes de continuar…`;
-        await sleep(wait);
-        status.statusMsg = "";
+        const wait = (attempt + 1) * 45_000;
+        await sleepWithCountdown(wait, "Rate limit do pesdb");
         continue;
       }
 
@@ -106,6 +102,19 @@ async function get(url: string, retries = 4): Promise<string | null> {
 
 function sleep(ms: number) {
   return new Promise<void>(r => setTimeout(r, ms));
+}
+
+/** Sleep with live countdown in status.statusMsg. */
+async function sleepWithCountdown(totalMs: number, label: string) {
+  const step = 2_000;
+  let remaining = totalMs;
+  while (remaining > 0) {
+    const secs = Math.ceil(remaining / 1000);
+    status.statusMsg = `${label} — continuando em ${secs}s…`;
+    await sleep(Math.min(step, remaining));
+    remaining -= step;
+  }
+  status.statusMsg = "";
 }
 
 // ── HTML parsing ─────────────────────────────────────────────────────────────
