@@ -938,37 +938,10 @@ export default function SugerirCarta() {
                 aiHighlight={aiDetailedFields}
               />
 
-              {/* Step 5: Growth */}
-              <section className="bg-gray-900 border border-gray-800 rounded-2xl p-5 space-y-5">
-                <h2 className="text-sm font-semibold text-gray-300 uppercase tracking-widest">5. Tipo de Crescimento e Teto</h2>
-                <div className="flex flex-wrap gap-2">
-                  <button type="button" onClick={() => setGrowthType("")}
-                    className={`px-3 py-1.5 rounded-lg text-sm border transition-colors ${!growthType ? "border-green-500/60 bg-green-500/10 text-green-400" : "border-gray-700 text-gray-500"}`}>
-                    Não informado
-                  </button>
-                  {GROWTH_TYPES.map(g => (
-                    <button key={g} type="button" onClick={() => setGrowthType(g)}
-                      className={`px-3 py-1.5 rounded-lg text-sm border transition-colors ${growthType === g ? "border-blue-500/60 bg-blue-500/10 text-blue-400" : "border-gray-700 text-gray-500"}`}>
-                      {g}
-                      {aiResult?.growthType === g && <span className="ml-1.5 text-[9px] align-top opacity-60">IA</span>}
-                    </button>
-                  ))}
-                </div>
-                <div>
-                  <p className="text-xs text-gray-500 mb-3">Teto máximo de cada atributo geral (opcional)</p>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                    {(["pace", "shooting", "passing", "dribbling", "defending", "physical"] as const).map(f => (
-                      <NumInput key={f} label={`Teto ${STAT_LABELS[f].split(" ")[0]}`} value={maxStats[f]}
-                        onChange={v => setMaxStats(p => ({ ...p, [f]: v }))} />
-                    ))}
-                  </div>
-                </div>
-              </section>
-
-              {/* Step 6: Skills */}
+              {/* Step 5: Skills */}
               <section className="bg-gray-900 border border-gray-800 rounded-2xl p-5 space-y-5">
                 <h2 className="text-sm font-semibold text-gray-300 uppercase tracking-widest flex items-center gap-2">
-                  6. Habilidades
+                  5. Habilidades
                   {aiResult && skills.length > 0 && (
                     <span className="text-[10px] font-medium px-1.5 py-0.5 bg-green-500/15 text-green-400 rounded-full border border-green-500/20">✦ IA</span>
                   )}
