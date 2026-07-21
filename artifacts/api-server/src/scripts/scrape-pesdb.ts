@@ -19,10 +19,11 @@
 import { db, playersTable, playerCardsTable } from "@workspace/db";
 import { eq, and, ilike, like } from "drizzle-orm";
 
-const BASE = "https://pesdb.net/efootball/";
-const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36";
-const PAGE_DELAY = 350;   // ms between listing page fetches
-const DETAIL_DELAY = 600; // ms between individual page fetches
+const BASE = "https://www.pesdb.net/efootball/";
+const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36";
+const PAGE_DELAY = 500;   // ms between listing page fetches
+const DETAIL_DELAY = 800; // ms between individual page fetches
+const RATE_LIMIT_MSG = "making requests too quickly";
 
 // ── In-memory progress state ────────────────────────────────────────────────
 
@@ -58,17 +59,45 @@ export const status: ScrapeStatus = {
 
 // ── HTTP helpers ────────────────────────────────────────────────────────────
 
-async function get(url: string): Promise<string | null> {
-  try {
-    const res = await fetch(url, {
-      headers: { "User-Agent": UA },
-      signal: AbortSignal.timeout(20_000),
-    });
-    if (!res.ok) return null;
-    return await res.text();
-  } catch {
-    return null;
+async function get(url: string, retries = 4): Promise<string | null> {
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const res = await fetch(url, {
+        headers: {
+          "User-Agent": UA,
+          "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+          "Accept-Language": "en-US,en;q=0.5",
+        },
+        signal: AbortSignal.timeout(25_000),
+        redirect: "follow",
+      });
+
+      if (res.status === 429 || res.status === 503) {
+        const wait = (attempt + 1) * 30_000; // 30s, 60s, 90s, 120s
+        status.lastError = `Rate limited (${res.status}) — waiting ${wait / 1000}s…`;
+        await sleep(wait);
+        continue;
+      }
+
+      if (!res.ok) return null;
+
+      const text = await res.text();
+
+      // pesdb returns 200 with a plain text rate-limit message
+      if (text.toLowerCase().includes(RATE_LIMIT_MSG)) {
+        const wait = (attempt + 1) * 45_000; // 45s, 90s, 135s, 180s
+        status.lastError = `Rate limited (body) — waiting ${wait / 1000}s…`;
+        await sleep(wait);
+        continue;
+      }
+
+      return text;
+    } catch (e) {
+      if (attempt === retries) return null;
+      await sleep(5_000 * (attempt + 1));
+    }
   }
+  return null;
 }
 
 function sleep(ms: number) {
