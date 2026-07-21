@@ -589,7 +589,7 @@ interface PesdbStatus {
   pagesTotal: number; pagesDone: number;
   playersSeen: number; playersUpserted: number;
   cardsCreated: number; cardsUpdated: number;
-  errors: number; lastError: string;
+  errors: number; lastError: string; statusMsg: string;
   startedAt: string; phase2Offset: number;
 }
 
@@ -700,8 +700,11 @@ function PesdbPanel({ adminKey }: { adminKey: string }) {
             ))}
           </div>
 
+          {st.statusMsg && (
+            <p className="text-xs text-yellow-400 font-mono truncate">⟳ {st.statusMsg}</p>
+          )}
           {st.lastError && (
-            <p className="text-xs text-red-400 font-mono truncate">Último erro: {st.lastError}</p>
+            <p className="text-xs text-red-400 font-mono truncate">⚠ Último erro real: {st.lastError}</p>
           )}
 
           {st.running && (

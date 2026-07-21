@@ -37,7 +37,8 @@ export interface ScrapeStatus {
   cardsCreated: number;
   cardsUpdated: number;
   errors: number;
-  lastError: string;
+  lastError: string;   // only real failures (DB errors, parse errors)
+  statusMsg: string;   // informational (rate limit waits, current page, etc.)
   startedAt: string;
   phase2Offset: number; // last processed offset for Phase 2 resumption
 }
@@ -53,6 +54,7 @@ export const status: ScrapeStatus = {
   cardsUpdated: 0,
   errors: 0,
   lastError: "",
+  statusMsg: "",
   startedAt: "",
   phase2Offset: 0,
 };
@@ -74,8 +76,9 @@ async function get(url: string, retries = 4): Promise<string | null> {
 
       if (res.status === 429 || res.status === 503) {
         const wait = (attempt + 1) * 30_000; // 30s, 60s, 90s, 120s
-        status.lastError = `Rate limited (${res.status}) — waiting ${wait / 1000}s…`;
+        status.statusMsg = `Rate limited (${res.status}) — aguardando ${wait / 1000}s…`;
         await sleep(wait);
+        status.statusMsg = "";
         continue;
       }
 
@@ -86,8 +89,9 @@ async function get(url: string, retries = 4): Promise<string | null> {
       // pesdb returns 200 with a plain text rate-limit message
       if (text.toLowerCase().includes(RATE_LIMIT_MSG)) {
         const wait = (attempt + 1) * 45_000; // 45s, 90s, 135s, 180s
-        status.lastError = `Rate limited (body) — waiting ${wait / 1000}s…`;
+        status.statusMsg = `Rate limit do pesdb — aguardando ${wait / 1000}s antes de continuar…`;
         await sleep(wait);
+        status.statusMsg = "";
         continue;
       }
 
@@ -329,7 +333,7 @@ export async function startPhase1(fromPage = 1, toPage?: number): Promise<void> 
   Object.assign(status, {
     phase: 1, running: true, pagesTotal: 0, pagesDone: 0,
     playersSeen: 0, playersUpserted: 0, cardsCreated: 0, cardsUpdated: 0,
-    errors: 0, lastError: "", startedAt: new Date().toISOString(),
+    errors: 0, lastError: "", statusMsg: "", startedAt: new Date().toISOString(),
   });
 
   try {
@@ -357,8 +361,9 @@ export async function startPhase1(fromPage = 1, toPage?: number): Promise<void> 
     for (let page = fromPage + 1; page <= lastPage; page++) {
       if (!status.running) break;
 
+      status.statusMsg = `Buscando página ${page} de ${lastPage}…`;
       const html = await get(`${BASE}?all=1&featured=0&page=${page}`);
-      if (!html) { status.errors++; await sleep(PAGE_DELAY * 3); continue; }
+      if (!html) { status.errors++; status.lastError = `Falha ao buscar página ${page}`; await sleep(PAGE_DELAY * 3); continue; }
 
       const rows = parseListingRows(html);
       status.playersSeen += rows.length;
