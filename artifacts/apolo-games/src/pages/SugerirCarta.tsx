@@ -597,15 +597,41 @@ export default function SugerirCarta() {
       setSearch(result.playerName);
       void (async () => {
         try {
-          const res = await fetch(api(`/players?search=${encodeURIComponent(result.playerName)}&limit=5`));
-          const data = await res.json() as { players?: { id: number; name: string; club: string }[] };
-          const match = data.players?.[0];
+          // Strategy 1: full name
+          const trySearch = async (q: string) => {
+            const res = await fetch(api(`/players?search=${encodeURIComponent(q)}&limit=5`));
+            const data = await res.json() as { players?: { id: number; name: string; club: string }[] };
+            return data.players?.[0] ?? null;
+          };
+
+          let match = await trySearch(result.playerName);
+
+          // Strategy 2: last word (sobrenome)
+          if (!match) {
+            const words = result.playerName.trim().split(/\s+/);
+            const lastName = words[words.length - 1];
+            if (lastName && lastName.length >= 3 && lastName !== result.playerName) {
+              match = await trySearch(lastName);
+            }
+          }
+
+          // Strategy 3: each word except last
+          if (!match) {
+            const words = result.playerName.trim().split(/\s+/);
+            for (const word of words.slice(0, -1)) {
+              if (word.length < 4) continue;
+              match = await trySearch(word);
+              if (match) break;
+            }
+          }
+
           if (match) {
             setSelectedPlayer({ id: match.id, name: match.name, club: match.club });
             setSearch("");
           }
+          // If still no match: aiResult.playerName serves as fallback for backend
         } catch {
-          // silencioso — usuário pode buscar manualmente
+          // silencioso — backend fará fuzzy match pelo playerName
         }
       })();
     }
@@ -629,15 +655,25 @@ export default function SugerirCarta() {
   // ── Submit ───────────────────────────────────────────────────────────────────
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!selectedPlayer) { toast.error("Selecione um jogador"); return; }
+    if (!selectedPlayer && !aiResult?.playerName) {
+      toast.error("Selecione um jogador");
+      return;
+    }
     setSubmitting(true);
     try {
       const body: Record<string, unknown> = {
-        playerId:  selectedPlayer.id,
         variant,
         growthType: growthType || null,
         skills,
       };
+      // Use DB-matched player if available, otherwise send name for server-side fuzzy match
+      if (selectedPlayer) {
+        body.playerId = selectedPlayer.id;
+      } else if (aiResult?.playerName) {
+        body.playerName = aiResult.playerName;
+      }
+      // Attach the AI-analyzed card screenshot so admin can see the source
+      if (aiPreviewUrl) body.screenshotUrl = aiPreviewUrl;
 
       // Aggregate stats
       for (const f of STAT_FIELDS) {
@@ -949,7 +985,7 @@ export default function SugerirCarta() {
                 <SkillsInput value={skills} onChange={setSkills} />
               </section>
 
-              <button type="submit" disabled={submitting || !selectedPlayer}
+              <button type="submit" disabled={submitting || (!selectedPlayer && !aiResult?.playerName)}
                 className="w-full py-3 rounded-xl font-bold text-sm transition-colors disabled:opacity-40"
                 style={{ backgroundColor: accentColor, color: "#000" }}>
                 {submitting ? "Enviando…" : "Enviar Sugestão para Aprovação"}
