@@ -1,0 +1,210 @@
+/**
+ * Base de Conhecimento – eFootball Mobile
+ *
+ * Este arquivo concentra as regras táticas do eFootball conhecidas pelo dono
+ * do projeto. Ele é injetado no prompt do Gemini antes da análise, para que
+ * a IA produza conselhos específicos ao jogo — não respostas genéricas.
+ *
+ * Como expandir: adicione entradas nos arrays abaixo. A função
+ * `buildKnowledgeContext()` converte tudo em texto para o prompt.
+ */
+
+// ── Estilos de jogo por posição ──────────────────────────────────────────────
+
+export const ESTILOS_POR_POSICAO = {
+
+  // CF / SS (Atacante centro / segundo atacante)
+  atacante: [
+    {
+      nome: "Artilheiro",
+      descricao: "Focado em finalização. Lê bem os espaços e se posiciona para receber e concluir. Melhor estilo puro de gol.",
+    },
+    {
+      nome: "Pivô",
+      descricao: "Fica mais estático, segura a bola e serve de ponto de apoio. Não gera dinâmica sozinho — precisa de parceiros que cheguem na área.",
+      atencao: "O time precisa de outros jogadores chegando (ex: Jogador de Infiltração ou Homem de Área parceiro) para aproveitar o pivô.",
+    },
+    {
+      nome: "Homem de Área",
+      descricao: "Jogo físico e pesado, boa finalização dentro da área. Forte no corpo a corpo.",
+    },
+  ],
+
+  // LWF / RWF (Pontas)
+  ponta: [
+    {
+      nome: "Ala Produtiva",
+      descricao: "Melhor estilo para pontas (LWF/RWF). Desequilibra pela ponta, gera oportunidades e finaliza. É o estilo mais impactante para essa posição — priorize sempre.",
+      recomendado: true,
+    },
+  ],
+
+  // AMF / CAM (Meia-atacante)
+  meiaAtaque: [
+    {
+      nome: "Criativo",
+      descricao: "Alta qualidade de passe e visão de jogo. Organiza o ataque com passes precisos.",
+    },
+    {
+      nome: "Jogador de Infiltração",
+      descricao: "Chega constantemente na área adversária para finalizar. Gera gols de segunda linha.",
+      atencao: "Pode deixar espaços no meio quando o time perde a bola.",
+    },
+  ],
+
+  // CMF / DMF / LMF / RMF (Meios-campo)
+  meioCampo: [
+    {
+      nome: "Primeiro Volante",
+      descricao: "No eFootball, rastreia o adversário e faz o bot (cobertura automática) até onde o cara está indo. Essencial para proteger a defesa quando laterais sobem.",
+      atencao: "Contribui pouco no ataque — combine com meias mais ofensivos.",
+    },
+    {
+      nome: "Meia Versátil",
+      descricao: "Equilibra marcação e ataque. Boa escolha para quem quer equilíbrio tático sem especializar demais.",
+    },
+    {
+      nome: "Orquestrador",
+      descricao: "Alta qualidade de passe, não sobe muito pro ataque, mas pode finalizar quando possível. Controla o ritmo do jogo.",
+    },
+    {
+      nome: "Armador Criativo",
+      descricao: "Passes de alta qualidade, constrói jogadas com precisão. Perfil mais ofensivo que o Orquestrador.",
+    },
+  ],
+
+  // LB / RB (Laterais)
+  lateral: [
+    {
+      nome: "Lateral Ofensivo",
+      descricao: "Sobe constantemente para participar do ataque, gerando amplitude e sobreposições.",
+      atencao: "Quando sobe, deixa espaço na lateral — se os dois laterais forem ofensivos, o time fica vulnerável ao contra-ataque.",
+    },
+    {
+      nome: "Lateral Defensivo",
+      descricao: "No eFootball, quando o outro lateral sobe, o defensivo recua e forma uma linha de três zagueiros. O volante então cobre o espaço até o lateral ofensivo voltar. Isso garante solidez defensiva mesmo com sobreposições.",
+    },
+  ],
+
+  // GK (Goleiro)
+  goleiro: [
+    {
+      nome: "Goleiro Ofensivo",
+      descricao: "Participa mais com os pés, auxiliando na saída de bola. Em geral não prejudica, a menos que seja extremamente ofensivo.",
+      atencao: "Em casos extremos pode ficar muito adiantado da linha.",
+    },
+  ],
+};
+
+// ── Regras táticas fixas ─────────────────────────────────────────────────────
+
+export const REGRAS_TATICAS = [
+  {
+    titulo: "Configuração ideal de laterais",
+    regra: "Use 1 lateral defensivo + 1 lateral ofensivo. O ofensivo sobrepõe no ataque; o defensivo fecha como terceiro zagueiro. O Primeiro Volante dá o bot e cobre até o lateral ofensivo voltar.",
+    problema_oposto: "Dois laterais ofensivos: no contra-ataque o time fica com apenas 2 zagueiros + volante cobrindo toda a largura — vulnerabilidade grave.",
+  },
+  {
+    titulo: "Zagueiros destruidores + laterais ofensivos",
+    regra: "Se os dois zagueiros têm estilo destruidor (sobem muito) E os dois laterais são ofensivos, o time fica exposto sistematicamente. Resultado: faz muitos gols mas toma muitos também.",
+    solucao: "Prefira ao menos 1 lateral defensivo e zagueiros com posicionamento defensivo mais estático.",
+  },
+  {
+    titulo: "Ordem de ajuste quando o time não funciona",
+    regra: "1º PASSO: trocar a FORMAÇÃO. A formação certa para o seu elenco faz mais diferença que qualidade individual. 2º PASSO: verificar se os ESTILOS DE JOGO dos jogadores são adequados para cada posição. 3º PASSO: ver o encaixe entre atacantes e meios.",
+  },
+];
+
+// ── Padrões de diagnóstico ───────────────────────────────────────────────────
+
+export const DIAGNOSTICOS = [
+  {
+    sintoma: "Marca muitos gols mas toma muitos também",
+    causas: [
+      "Dois laterais ofensivos subindo simultaneamente",
+      "Zagueiros destruidores participando muito do ataque",
+      "Falta de Primeiro Volante ou cobertura defensiva no meio",
+    ],
+    solucoes: [
+      "Troque um lateral ofensivo por um lateral defensivo",
+      "Verifique o estilo dos zagueiros — evite dois destruidores ao mesmo tempo",
+      "Adicione um Primeiro Volante para cobrir o espaço deixado pelo lateral",
+    ],
+  },
+  {
+    sintoma: "Time não funciona mesmo com bons jogadores",
+    causas: [
+      "Formação inadequada para os estilos de jogo disponíveis no elenco",
+      "Estilos de jogo conflitantes ou mal alocados por posição",
+      "Falta de jogadores com Ala Produtiva nas pontas",
+    ],
+    solucoes: [
+      "Primeiro: mude a formação — isso sempre vem antes de trocar jogadores",
+      "Garanta Ala Produtiva nos pontas (LWF/RWF)",
+      "Atacante com Artilheiro ou Homem de Área",
+      "Meia-atacante com Criativo ou Jogador de Infiltração",
+    ],
+  },
+  {
+    sintoma: "Time não cria chances de gol",
+    causas: [
+      "Ausência de jogadores com estilos criativos (Criativo, Armador, Ala Produtiva)",
+      "Meio-campo excessivamente defensivo",
+      "Atacante pivô sem jogadores de infiltração chegando na área",
+    ],
+    solucoes: [
+      "Inclua Armador Criativo ou Orquestrador no meio para distribuir o jogo",
+      "Use Ala Produtiva nos pontas para criar superioridade na ponta",
+      "Se tiver Pivô, combine com Jogador de Infiltração que chegue para finalizar",
+    ],
+  },
+];
+
+// ── Serialização para o prompt ───────────────────────────────────────────────
+
+/**
+ * Converte toda a base de conhecimento em um bloco de texto compacto
+ * pronto para ser injetado no prompt do Gemini.
+ */
+export function buildKnowledgeContext(): string {
+  const lines: string[] = [];
+
+  lines.push("=== CONHECIMENTO DO EFOOTBALL MOBILE ===");
+  lines.push("");
+
+  // Estilos por posição
+  lines.push("--- ESTILOS DE JOGO POR POSIÇÃO ---");
+
+  lines.push("PONTAS (LWF/RWF): o melhor estilo é 'Ala Produtiva' — priorize sempre.");
+
+  lines.push("ATACANTES (CF/SS): Artilheiro (finalização pura) | Homem de Área (físico + área) | Pivô (estático, precisa de chegadores ao redor).");
+
+  lines.push("MEIA-ATACANTE (AMF): Criativo (passes/visão) | Jogador de Infiltração (chega na área para finalizar — mas pode deixar espaços).");
+
+  lines.push("MEIO-CAMPO (CMF/DMF): Primeiro Volante (rastreia, faz bot, protege a defesa — pouco ofensivo) | Meia Versátil (marca e ataca) | Orquestrador (controle de ritmo, passe, não sobe muito) | Armador Criativo (passes de qualidade, mais ofensivo).");
+
+  lines.push("LATERAIS (LB/RB): Lateral Ofensivo sobe e ataca. Lateral Defensivo recua e forma linha de três com os zagueiros quando o outro lateral sobe — o Primeiro Volante faz a cobertura no meio até o retorno.");
+
+  lines.push("GOLEIRO: Goleiro Ofensivo em geral não prejudica; cuidado apenas em casos extremos.");
+
+  lines.push("");
+  lines.push("--- REGRAS TÁTICAS FIXAS ---");
+
+  for (const r of REGRAS_TATICAS) {
+    lines.push(`[${r.titulo}] ${r.regra}${(r as { solucao?: string }).solucao ? " Solução: " + (r as { solucao?: string }).solucao : ""}`);
+  }
+
+  lines.push("");
+  lines.push("--- DIAGNÓSTICOS DE PROBLEMA ---");
+
+  for (const d of DIAGNOSTICOS) {
+    lines.push(`Sintoma: "${d.sintoma}"`);
+    lines.push(`  Causas prováveis: ${d.causas.join(" | ")}`);
+    lines.push(`  Soluções: ${d.solucoes.join(" | ")}`);
+  }
+
+  lines.push("");
+  lines.push("=== FIM DO CONHECIMENTO ===");
+
+  return lines.join("\n");
+}

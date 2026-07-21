@@ -3,6 +3,7 @@ import { eq, and } from "drizzle-orm";
 import { db, playersTable, playerCardsTable } from "@workspace/db";
 import { AnalyzeTeamBody } from "@workspace/api-zod";
 import { ai } from "@workspace/integrations-gemini-ai";
+import { buildKnowledgeContext } from "../knowledge/efootball-knowledge";
 
 const router = Router();
 
@@ -54,19 +55,30 @@ async function generateAiAnalysis(
     )
     .join("\n");
 
-  const prompt = `Você é um analista tático especialista em eFootball 2026. Analise o time abaixo e produza um relatório tático estruturado em português brasileiro.
+  const knowledgeContext = buildKnowledgeContext();
 
+  const prompt = `Você é um analista tático especialista em eFootball Mobile. Use o conhecimento abaixo para produzir uma análise específica e útil — não genérica. Identifique padrões de problema reais com base nos dados do time.
+
+${knowledgeContext}
+
+=== TIME A ANALISAR ===
 FORMAÇÃO: ${formation}
 OVERALL DO TIME: ${overallRating}
 RATING ATAQUE: ${attackRating} | MEIO-CAMPO: ${midfieldRating} | DEFESA: ${defenseRating}
 
-JOGADORES:
+JOGADORES (posição: OVR PAC SHO PAS DRI DEF PHY):
 ${playerList}
 
-Responda APENAS com um objeto JSON válido. Nada antes, nada depois, nenhum markdown:
-{"estiloAtaque":"max 100 chars","estiloDefesa":"max 100 chars","formacaoRecomendada":"formação + motivo em 60 chars","pontosFortes":["curto","curto","curto"],"pontosAtencao":["curto","curto","curto"],"resumoTatico":"max 150 chars"}
+=== INSTRUÇÕES ===
+1. Use o conhecimento do eFootball acima para identificar problemas REAIS (ex: dois laterais ofensivos, falta de Ala Produtiva, etc.)
+2. Os campos "pontosAtencao" devem conter diagnósticos concretos do eFootball — não observações genéricas sobre stats.
+3. "formacaoRecomendada" deve sugerir uma formação E explicar brevemente por quê ela serve para ESSE time.
+4. "resumoTatico" deve ser direto ao ponto: o que o jogador precisa FAZER para melhorar.
 
-Substitua os valores pelos reais baseados no time. Cada string MUITO curta e direta.`;
+Responda APENAS com um objeto JSON válido. Nada antes, nada depois, nenhum markdown:
+{"estiloAtaque":"como esse time ataca em 80 chars","estiloDefesa":"como esse time defende em 80 chars","formacaoRecomendada":"formação + motivo curto","pontosFortes":["específico","específico","específico"],"pontosAtencao":["diagnóstico concreto","diagnóstico concreto","diagnóstico concreto"],"resumoTatico":"conselho direto ao jogador em 150 chars"}
+
+Substitua pelos valores reais. Strings curtas e diretas.`;
 
   try {
     const response = await ai.models.generateContent({
