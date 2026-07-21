@@ -267,58 +267,68 @@ async function runPhase1(fromPage: number, toPage?: number) {
 
 // ── Phase 2 ───────────────────────────────────────────────────────────────────
 
-async function runPhase2(limit: number, startOffset: number) {
-  log(`Fase 2 iniciando — offset ${startOffset}, lote ${limit}`);
+async function runPhase2(batchSize: number, startOffset: number) {
+  // Count total pesdb players first
+  const allPlayers = await db
+    .select({ id: playersTable.id, externalId: playersTable.externalId })
+    .from(playersTable)
+    .where(like(playersTable.externalId, "pesdb_%"));
 
-  const players = await db.select({ id: playersTable.id, externalId: playersTable.externalId })
-    .from(playersTable).where(like(playersTable.externalId, "pesdb_%")).limit(limit).offset(startOffset);
+  const total = allPlayers.length;
+  if (!total) { log("Fase 2 — nenhum jogador pesdb encontrado no banco."); return; }
 
-  if (!players.length) { log("Fase 2 completa — nenhum jogador restante."); return; }
+  log(`Fase 2 iniciando — ${total} jogadores pesdb, lotes de ${batchSize}, offset inicial ${startOffset}`);
 
-  let processed = 0;
-  let updated = 0;
-  let errors = 0;
+  let offset = startOffset;
+  let totalProcessed = 0;
+  let totalUpdated = 0;
+  let totalErrors = 0;
 
-  for (const player of players) {
-    const pesdbId = player.externalId?.replace("pesdb_", "");
-    if (!pesdbId) continue;
+  while (offset < total) {
+    const players = allPlayers.slice(offset, offset + batchSize);
+    if (!players.length) break;
 
-    const url = `${BASE}?id=${pesdbId}`;
-    const html = await get(url);
-    if (!html) { errors++; await sleep(DETAIL_DELAY); continue; }
+    log(`  Lote: offset ${offset}–${offset + players.length - 1} (${Math.round((offset / total) * 100)}%)`);
 
-    const stats = parseDetailPage(html);
-    if (!stats) { errors++; await sleep(DETAIL_DELAY); continue; }
+    for (const player of players) {
+      const pesdbId = player.externalId?.replace("pesdb_", "");
+      if (!pesdbId) continue;
 
-    try {
-      const [card] = await db.select({ id: playerCardsTable.id }).from(playerCardsTable)
-        .where(and(eq(playerCardsTable.playerId, player.id), eq(playerCardsTable.variant, "Base")));
+      const html = await get(`${BASE}?id=${pesdbId}`);
+      if (!html) { totalErrors++; await sleep(DETAIL_DELAY); continue; }
 
-      if (card) {
-        await db.update(playerCardsTable).set({
-          pace: stats.pace, shooting: stats.shooting, passing: stats.passing,
-          dribbling: stats.dribbling, defending: stats.defending, physical: stats.physical,
-          skills: stats.skills,
-          source: "pesdb", updatedAt: new Date(),
-        }).where(eq(playerCardsTable.id, card.id));
-        updated++;
-      }
-    } catch { errors++; }
+      const stats = parseDetailPage(html);
+      if (!stats) { totalErrors++; await sleep(DETAIL_DELAY); continue; }
 
-    processed++;
-    process.stdout.write(`  ${processed}/${players.length} | atualizados: ${updated} | erros: ${errors} | offset: ${startOffset + processed}    \r`);
-    await sleep(DETAIL_DELAY);
+      try {
+        const [card] = await db.select({ id: playerCardsTable.id }).from(playerCardsTable)
+          .where(and(eq(playerCardsTable.playerId, player.id), eq(playerCardsTable.variant, "Base")));
+
+        if (card) {
+          await db.update(playerCardsTable).set({
+            pace: stats.pace, shooting: stats.shooting, passing: stats.passing,
+            dribbling: stats.dribbling, defending: stats.defending, physical: stats.physical,
+            skills: stats.skills,
+            source: "pesdb", updatedAt: new Date(),
+          }).where(eq(playerCardsTable.id, card.id));
+          totalUpdated++;
+        }
+      } catch { totalErrors++; }
+
+      totalProcessed++;
+      process.stdout.write(
+        `  ${totalProcessed}/${total} (${Math.round((totalProcessed / total) * 100)}%) | atualizados: ${totalUpdated} | erros: ${totalErrors} | próximo offset: ${offset + totalProcessed % batchSize || offset + batchSize}    \r`
+      );
+      await sleep(DETAIL_DELAY);
+    }
+
+    process.stdout.write("\n");
+    offset += players.length;
+    log(`  ✓ offset ${offset} | total atualizados: ${totalUpdated} | erros: ${totalErrors}`);
+    log(`  (se precisar retomar: --phase=2 --offset=${offset} --limit=${batchSize})`);
   }
 
-  process.stdout.write("\n");
-  const nextOffset = startOffset + players.length;
-  const hasMore = players.length === limit;
-  log(`✅ Fase 2 lote: ${processed} processados, ${updated} atualizados, ${errors} erros`);
-  if (hasMore) {
-    log(`   Mais jogadores restantes. Rode com: --phase=2 --offset=${nextOffset} --limit=${limit}`);
-  } else {
-    log(`   Fase 2 completa!`);
-  }
+  log(`✅ Fase 2 completa! ${totalProcessed} processados, ${totalUpdated} atualizados, ${totalErrors} erros.`);
 }
 
 // ── Entry point ───────────────────────────────────────────────────────────────
