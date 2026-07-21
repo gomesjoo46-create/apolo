@@ -615,7 +615,6 @@ export default function SugerirCarta() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!selectedPlayer) { toast.error("Selecione um jogador"); return; }
-    if (!stats.overall)  { toast.error("Overall é obrigatório"); return; }
     setSubmitting(true);
     try {
       const body: Record<string, unknown> = {
@@ -816,7 +815,7 @@ export default function SugerirCarta() {
 
           {/* Form */}
           {flowStep === "form" && (
-            <form onSubmit={handleSubmit} className="space-y-5">
+            <form onSubmit={handleSubmit} noValidate className="space-y-5">
 
               {/* AI banner */}
               {aiResult && <AIBanner result={aiResult} previewUrl={aiPreviewUrl} onClear={resetForm} />}
@@ -908,9 +907,6 @@ export default function SugerirCarta() {
                     {STAT_FIELDS.map(f => (
                       <NumInput key={f} label={STAT_LABELS[f]} value={stats[f]}
                         onChange={v => setStats(p => ({ ...p, [f]: v }))}
-                        required={f === "overall"}
-                        min={f === "overall" ? 1 : undefined}
-                        max={f === "overall" ? 99 : undefined}
                         highlight={aiAggrFields.has(f)} />
                     ))}
                   </div>
