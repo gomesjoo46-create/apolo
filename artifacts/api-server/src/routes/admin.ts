@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { eq, like, and, desc, count, sql } from "drizzle-orm";
 import { db, playersTable, playerCardsTable, cardSuggestionsTable, CARD_VARIANTS } from "@workspace/db";
+import { status as pesdbStatus, startPhase1, runPhase2Batch, stopScrape } from "../scripts/scrape-pesdb.js";
 
 const router = Router();
 
@@ -578,6 +579,51 @@ router.patch("/admin/suggestions/:id/reject", async (req, res): Promise<void> =>
 
   if (!updated) { res.status(404).json({ error: "Suggestion not found" }); return; }
   res.json({ ok: true });
+});
+
+// ── pesdb.net scraper endpoints ───────────────────────────────────────────────
+
+// GET /api/admin/scrape-pesdb/status
+router.get("/admin/scrape-pesdb/status", (_req, res): void => {
+  res.json(pesdbStatus);
+});
+
+// POST /api/admin/scrape-pesdb/start — start Phase 1 in background
+// body: { fromPage?: number, toPage?: number }
+router.post("/admin/scrape-pesdb/start", async (req, res): Promise<void> => {
+  if (pesdbStatus.running) {
+    res.json({ alreadyRunning: true, status: pesdbStatus });
+    return;
+  }
+  const fromPage = Number(req.body?.fromPage ?? 1);
+  const toPage = req.body?.toPage ? Number(req.body.toPage) : undefined;
+
+  // Fire and forget — scraper runs in background
+  void startPhase1(fromPage, toPage);
+
+  // Give it a moment to update state
+  await new Promise(r => setTimeout(r, 150));
+  res.json({ ok: true, status: pesdbStatus });
+});
+
+// POST /api/admin/scrape-pesdb/stop
+router.post("/admin/scrape-pesdb/stop", (_req, res): void => {
+  stopScrape();
+  res.json({ ok: true });
+});
+
+// POST /api/admin/scrape-pesdb/phase2 — run one batch of detailed stat scraping
+// body: { limit?: number, offset?: number }
+router.post("/admin/scrape-pesdb/phase2", async (req, res): Promise<void> => {
+  const limit = Math.min(200, Number(req.body?.limit ?? 100));
+  const offset = Number(req.body?.offset ?? pesdbStatus.phase2Offset);
+  try {
+    const result = await runPhase2Batch(limit, offset);
+    res.json(result);
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : String(e);
+    res.status(500).json({ error: msg });
+  }
 });
 
 export default router;

@@ -582,6 +582,216 @@ function SugestoesPanel({ adminKey }: { adminKey: string }) {
 }
 
 // ────────────────────────────────────────────────────────────
+// pesdb.net scraper panel
+// ────────────────────────────────────────────────────────────
+interface PesdbStatus {
+  phase: 0 | 1 | 2; running: boolean;
+  pagesTotal: number; pagesDone: number;
+  playersSeen: number; playersUpserted: number;
+  cardsCreated: number; cardsUpdated: number;
+  errors: number; lastError: string;
+  startedAt: string; phase2Offset: number;
+}
+
+function PesdbPanel({ adminKey }: { adminKey: string }) {
+  const [st, setSt] = useState<PesdbStatus | null>(null);
+  const [fromPage, setFromPage] = useState("1");
+  const [toPage, setToPage] = useState("");
+  const [p2Limit, setP2Limit] = useState("100");
+  const [p2Offset, setP2Offset] = useState("0");
+  const [p2Result, setP2Result] = useState<{ processed: number; updated: number; errors: number; hasMore: boolean; nextOffset: number } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const loadStatus = useCallback(async () => {
+    const r = await adminFetch("/admin/scrape-pesdb/status", adminKey);
+    if (r.ok) setSt(await r.json() as PesdbStatus);
+  }, [adminKey]);
+
+  useEffect(() => { void loadStatus(); }, [loadStatus]);
+
+  // Auto-poll while running
+  useEffect(() => {
+    if (st?.running) {
+      pollRef.current = setInterval(() => { void loadStatus(); }, 2000);
+    } else {
+      if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
+    }
+    return () => { if (pollRef.current) clearInterval(pollRef.current); };
+  }, [st?.running, loadStatus]);
+
+  async function startPhase1() {
+    setBusy(true);
+    const body: Record<string, number> = { fromPage: Number(fromPage) };
+    if (toPage) body.toPage = Number(toPage);
+    const r = await adminFetch("/admin/scrape-pesdb/start", adminKey, {
+      method: "POST", body: JSON.stringify(body),
+    });
+    if (r.ok) setSt((await r.json() as { status: PesdbStatus }).status);
+    setBusy(false);
+    void loadStatus();
+  }
+
+  async function stopScrape() {
+    await adminFetch("/admin/scrape-pesdb/stop", adminKey, { method: "POST" });
+    void loadStatus();
+  }
+
+  async function runPhase2() {
+    setBusy(true);
+    setP2Result(null);
+    const r = await adminFetch("/admin/scrape-pesdb/phase2", adminKey, {
+      method: "POST",
+      body: JSON.stringify({ limit: Number(p2Limit), offset: Number(p2Offset) }),
+    });
+    if (r.ok) {
+      const d = await r.json() as typeof p2Result;
+      setP2Result(d);
+      if (d?.nextOffset) setP2Offset(String(d.nextOffset));
+    }
+    setBusy(false);
+  }
+
+  const pct = st && st.pagesTotal > 0 ? Math.round((st.pagesDone / st.pagesTotal) * 100) : 0;
+
+  return (
+    <div className="space-y-8">
+      <p className="text-sm text-gray-400">
+        Importa jogadores reais do <strong className="text-white">pesdb.net</strong> — posições corretas do eFootball, overalls reais e stats detalhadas.
+        A Fase 1 roda em background (pode demorar). A Fase 2 processa lotes de jogadores para preencher pace/shooting/etc.
+      </p>
+
+      {/* Status card */}
+      {st && (
+        <div className="p-4 bg-gray-900 rounded-xl border border-gray-800 space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-semibold text-white">Estado atual</h3>
+            <span className={`px-2 py-0.5 text-xs rounded-full font-medium ${st.running ? "bg-green-500/20 text-green-400 animate-pulse" : "bg-gray-800 text-gray-400"}`}>
+              {st.running ? `Fase ${st.phase} — rodando…` : st.phase === 0 ? "Parado" : `Fase ${st.phase} concluída`}
+            </span>
+          </div>
+
+          {/* Progress bar */}
+          {(st.running || st.pagesDone > 0) && (
+            <div className="space-y-1">
+              <div className="flex justify-between text-xs text-gray-500">
+                <span>Páginas: {st.pagesDone}/{st.pagesTotal}</span>
+                <span>{pct}%</span>
+              </div>
+              <div className="w-full bg-gray-800 rounded-full h-2">
+                <div className="bg-green-500 h-2 rounded-full transition-all duration-500" style={{ width: `${pct}%` }} />
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-3 gap-3 text-center">
+            {[
+              ["Jogadores vistos", st.playersSeen],
+              ["Jogadores upsert", st.playersUpserted],
+              ["Cartas criadas", st.cardsCreated],
+              ["Cartas atualizadas", st.cardsUpdated],
+              ["Erros", st.errors],
+              ["Fase 2 offset", st.phase2Offset],
+            ].map(([label, value]) => (
+              <div key={String(label)} className="bg-gray-950 rounded-lg p-2">
+                <p className="text-sm font-bold text-white">{Number(value).toLocaleString()}</p>
+                <p className="text-xs text-gray-500">{label}</p>
+              </div>
+            ))}
+          </div>
+
+          {st.lastError && (
+            <p className="text-xs text-red-400 font-mono truncate">Último erro: {st.lastError}</p>
+          )}
+
+          {st.running && (
+            <button onClick={stopScrape}
+              className="text-xs text-red-400 border border-red-500/30 px-3 py-1.5 rounded-lg hover:bg-red-500/10 transition-colors">
+              ✕ Parar scraping
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Phase 1 */}
+      <div className="space-y-3">
+        <h3 className="text-sm font-semibold text-green-400 uppercase tracking-widest">Fase 1 — Listagem (nomes, posições, overalls)</h3>
+        <p className="text-xs text-gray-500">
+          Scrapa ~795 páginas do pesdb.net. Cada página tem 32 jogadores. Demora ~15 minutos no total.
+          Você pode rodar em partes (ex: páginas 1–100, depois 101–200).
+        </p>
+        <div className="flex flex-wrap gap-3 items-end">
+          <div>
+            <label className="text-xs text-gray-400 block mb-1">Página inicial</label>
+            <input type="number" min={1} value={fromPage} onChange={e => setFromPage(e.target.value)}
+              className="w-24 bg-gray-900 border border-gray-700 rounded px-3 py-1.5 text-sm text-white focus:border-green-500 focus:outline-none" />
+          </div>
+          <div>
+            <label className="text-xs text-gray-400 block mb-1">Página final (vazio = todas)</label>
+            <input type="number" min={1} value={toPage} onChange={e => setToPage(e.target.value)}
+              placeholder="795"
+              className="w-24 bg-gray-900 border border-gray-700 rounded px-3 py-1.5 text-sm text-white focus:border-green-500 focus:outline-none" />
+          </div>
+          <button
+            onClick={startPhase1}
+            disabled={busy || !!st?.running}
+            className="px-4 py-2 bg-green-500 hover:bg-green-400 disabled:opacity-50 text-black text-sm font-bold rounded-lg transition-colors">
+            {st?.running && st.phase === 1 ? "⟳ Rodando…" : "▶ Iniciar Fase 1"}
+          </button>
+          <button onClick={loadStatus}
+            className="px-3 py-2 border border-gray-700 text-gray-400 hover:text-white text-sm rounded-lg transition-colors">
+            ↻ Atualizar status
+          </button>
+        </div>
+      </div>
+
+      {/* Phase 2 */}
+      <div className="space-y-3">
+        <h3 className="text-sm font-semibold text-blue-400 uppercase tracking-widest">Fase 2 — Stats detalhadas (pace, shooting, …)</h3>
+        <p className="text-xs text-gray-500">
+          Para cada jogador pesdb, busca a página individual e extrai os stats reais. Roda em lotes.
+          O offset avança automaticamente a cada lote. Fase 2 só processa jogadores importados pela Fase 1.
+        </p>
+        <div className="flex flex-wrap gap-3 items-end">
+          <div>
+            <label className="text-xs text-gray-400 block mb-1">Lote (limite)</label>
+            <input type="number" min={10} max={200} value={p2Limit} onChange={e => setP2Limit(e.target.value)}
+              className="w-24 bg-gray-900 border border-gray-700 rounded px-3 py-1.5 text-sm text-white focus:border-green-500 focus:outline-none" />
+          </div>
+          <div>
+            <label className="text-xs text-gray-400 block mb-1">Offset</label>
+            <input type="number" min={0} value={p2Offset} onChange={e => setP2Offset(e.target.value)}
+              className="w-24 bg-gray-900 border border-gray-700 rounded px-3 py-1.5 text-sm text-white focus:border-green-500 focus:outline-none" />
+          </div>
+          <button
+            onClick={runPhase2}
+            disabled={busy || !!st?.running}
+            className="px-4 py-2 bg-blue-500 hover:bg-blue-400 disabled:opacity-50 text-white text-sm font-bold rounded-lg transition-colors">
+            {busy ? "⟳ Processando…" : "▶ Rodar Fase 2 (lote)"}
+          </button>
+        </div>
+        {p2Result && (
+          <div className="p-3 bg-gray-900 rounded-lg border border-gray-800 text-sm">
+            <span className="text-green-400">✓</span>
+            {" "}Lote concluído: <strong className="text-white">{p2Result.processed}</strong> processados,{" "}
+            <strong className="text-white">{p2Result.updated}</strong> atualizados,{" "}
+            <span className={p2Result.errors > 0 ? "text-red-400" : "text-gray-400"}>{p2Result.errors} erros</span>.{" "}
+            {p2Result.hasMore
+              ? <span className="text-yellow-400">Tem mais — próximo offset: {p2Result.nextOffset}</span>
+              : <span className="text-green-400">Fase 2 completa!</span>}
+          </div>
+        )}
+      </div>
+
+      <div className="p-3 bg-yellow-900/20 border border-yellow-700/30 rounded-lg text-xs text-yellow-400">
+        ⚠️ Use com moderação — pesdb.net é um site independente da comunidade. Não abuse de requisições.
+        A Fase 1 já tem delay de 350ms entre páginas. Fase 2 tem 600ms entre jogadores.
+      </div>
+    </div>
+  );
+}
+
+// ────────────────────────────────────────────────────────────
 // Main Admin page
 // ────────────────────────────────────────────────────────────
 export default function Admin() {
@@ -589,7 +799,7 @@ export default function Admin() {
     const stored = getStoredKey();
     return stored || null;
   });
-  const [tab, setTab] = useState<"sync" | "players" | "suggestions">("sync");
+  const [tab, setTab] = useState<"sync" | "players" | "suggestions" | "pesdb">("sync");
   const [stats, setStats] = useState<{ totalPlayers: number; totalCards: number } | null>(null);
   const [players, setPlayers] = useState<AdminPlayer[]>([]);
   const [total, setTotal] = useState(0);
@@ -669,7 +879,7 @@ export default function Admin() {
       {/* Tabs */}
       <div className="border-b border-gray-800 px-6">
         <div className="flex gap-1">
-          {([["sync", "Sincronização"], ["players", "Jogadores & Cartas"], ["suggestions", "Sugestões"]] as const).map(([k, label]) => (
+          {([["sync", "Sincronização"], ["players", "Jogadores & Cartas"], ["suggestions", "Sugestões"], ["pesdb", "Import pesdb"]] as const).map(([k, label]) => (
             <button key={k} onClick={() => setTab(k)}
               className={`px-4 py-3 text-sm font-medium border-b-2 transition-colors ${tab === k ? "border-green-500 text-green-400" : "border-transparent text-gray-500 hover:text-gray-300"}`}>
               {label}
@@ -685,6 +895,7 @@ export default function Admin() {
         )}
 
         {tab === "suggestions" && <SugestoesPanel adminKey={key} />}
+        {tab === "pesdb" && <PesdbPanel adminKey={key} />}
 
         {tab === "players" && (
           <div className="space-y-4">

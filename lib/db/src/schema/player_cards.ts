@@ -13,7 +13,7 @@ export const SUGGESTION_VARIANTS = CARD_VARIANTS.filter(v => v !== "Base") as re
 export const GROWTH_TYPES = ["Explosivo", "Equilibrado", "Fixo"] as const;
 export type GrowthType = (typeof GROWTH_TYPES)[number];
 
-export const CARD_SOURCES = ["generated", "admin", "community"] as const;
+export const CARD_SOURCES = ["generated", "admin", "community", "pesdb"] as const;
 export type CardSource = (typeof CARD_SOURCES)[number];
 
 export const playerCardsTable = pgTable("player_cards", {
