@@ -1,0 +1,17 @@
+Adicione ao contexto/prompt do sistema usado na Análise de Time o seguinte conhecimento tático (já deve existir uma base parcial sobre laterais ofensivo/defensivo — expanda com o que segue, sem duplicar):
+Diagnóstico: "Jogo bem mas não faço gols"
+Provável causa: o atacante atual não está rendendo. Recomendar trocar por um estilo mais resolutivo: Artilheiro, Atacante Pivô, Jogador de Infiltração ou Homem de Área — nenhum é "ruim", a escolha depende do estilo do time.
+Diagnóstico: "Time cria e marca, mas sofre gols decisivos no fim do jogo" / "não consigo evoluir de divisão"
+Provável causa: o mesmo padrão de dois laterais ofensivos + zagueiro lento/destruidor, já mapeado — reforça esse diagnóstico quando o sintoma for "sofrer no fim da partida".
+Função tática de cada estilo (para explicar o "porquê", não só o "o quê"):
+Jogador de Infiltração: fica no meio-campo e se infiltra na área assim que o time toca a bola, virando peça extra de ataque.
+Lateral Ofensivo: sobe e vira peça extra no ataque/contra-ataque.
+Lateral Defensivo: mantém posição mais recuada e seguindo.
+Destruidor (zagueiro) e Primeiro Volante: perseguem/marcam o adversário que carrega a bola, inclusive saindo da posição original para cobrir.
+Meia Versátil: ajuda tanto na marcação quanto no ataque.
+Armador Criativo: função de organizar o jogo, qualidade de passe.
+Ala Produtivo: o melhor estilo para pontas (ponta esquerda/direita) — referências reais: Lamine Yamal, Vinícius Júnior, Anthony, Rodrygo.
+Montagem de meio-campo:
+Evitar usar só Primeiro Volante nas duas vagas de meio-campo (marca bem, mas trava a qualidade de passe do time). Combinação recomendada: 1 Primeiro Volante + 1 Meia Versátil (equilíbrio). Alternativa: 2 Meias Versáteis (mais ofensivo, marcação um pouco mais solta).
+Tom de resposta: a IA deve explicar esses diagnósticos como uma conversa natural entre jogadores experientes, no estilo causa → efeito → recomendação — não como lista técnica robotizada.
+Esta base de conhecimento é viva — o usuário vai continuar trazendo mais padrões táticos ao longo do tempo, então estruture o código de forma que seja fácil adicionar novas entradas sem reescrever tudo.

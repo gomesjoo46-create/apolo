@@ -34,8 +34,17 @@ export const ESTILOS_POR_POSICAO = {
   ponta: [
     {
       nome: "Ala Produtiva",
-      descricao: "Melhor estilo para pontas (LWF/RWF). Desequilibra pela ponta, gera oportunidades e finaliza. É o estilo mais impactante para essa posição — priorize sempre.",
+      descricao: "Melhor estilo para pontas (LWF/RWF). Desequilibra pela ponta, gera oportunidades e finaliza. É o estilo mais impactante para essa posição — priorize sempre. Referências reais: Lamine Yamal, Vinícius Júnior, Rodrygo, Anthony.",
       recomendado: true,
+    },
+  ],
+
+  // CB (Zagueiros)
+  zagueiro: [
+    {
+      nome: "Destruidor",
+      descricao: "Persegue o adversário que carrega a bola, saindo da posição original para fazer a marcação. Cobre espaços em todo o campo — pode subir muito e deixar a zaga aberta se usado em excesso.",
+      atencao: "Se os dois zagueiros têm estilo Destruidor E os dois laterais são Ofensivos, o time fica exposto sistematicamente: faz muitos gols mas toma muitos também.",
     },
   ],
 
@@ -47,8 +56,8 @@ export const ESTILOS_POR_POSICAO = {
     },
     {
       nome: "Jogador de Infiltração",
-      descricao: "Chega constantemente na área adversária para finalizar. Gera gols de segunda linha.",
-      atencao: "Pode deixar espaços no meio quando o time perde a bola.",
+      descricao: "Fica posicionado no meio-campo mas assim que o time toca a bola ele se infiltra na área adversária, virando uma peça extra de ataque de surpresa. Gera gols de segunda linha sem ser um ponta.",
+      atencao: "Pode deixar espaços no meio quando o time perde a bola — exige um volante de cobertura.",
     },
   ],
 
@@ -110,6 +119,11 @@ export const REGRAS_TATICAS = [
     solucao: "Prefira ao menos 1 lateral defensivo e zagueiros com posicionamento defensivo mais estático.",
   },
   {
+    titulo: "Montagem de meio-campo",
+    regra: "Evite usar dois Primeiros Volantes juntos nas vagas de meio-campo: protege bem, mas trava a qualidade de passe e torna o time previsível ofensivamente.",
+    solucao: "Combinação recomendada: 1 Primeiro Volante + 1 Meia Versátil (equilíbrio entre marcação e criação). Alternativa mais ofensiva: 2 Meias Versáteis (marcação um pouco mais solta, mas ganho de ritmo no ataque).",
+  },
+  {
     titulo: "Ordem de ajuste quando o time não funciona",
     regra: "1º PASSO: trocar a FORMAÇÃO. A formação certa para o seu elenco faz mais diferença que qualidade individual. 2º PASSO: verificar se os ESTILOS DE JOGO dos jogadores são adequados para cada posição. 3º PASSO: ver o encaixe entre atacantes e meios.",
   },
@@ -158,6 +172,30 @@ export const DIAGNOSTICOS = [
       "Se tiver Pivô, combine com Jogador de Infiltração que chegue para finalizar",
     ],
   },
+  {
+    sintoma: "Jogo bem mas não faço gols",
+    causas: [
+      "O atacante atual não tem o estilo adequado para converter as chances que o time gera",
+      "Atacante Pivô sem chegadores ao redor para finalizar",
+      "Falta de jogador resolutivo na área",
+    ],
+    solucoes: [
+      "Trocar o atacante por um com estilo mais resolutivo: Artilheiro (finalização pura), Homem de Área (físico dentro da área), Jogador de Infiltração (chega de surpresa) ou Pivô + parceiro chegando",
+      "Nenhum estilo é ruim por si só — a escolha depende do resto do time: Artilheiro para times que chegam muito na área, Infiltração para times que precisam de chegadas de segunda linha",
+    ],
+  },
+  {
+    sintoma: "Time cria e marca, mas sofre gols decisivos no fim da partida — não consigo evoluir de divisão",
+    causas: [
+      "Padrão clássico de dois laterais ofensivos + zagueiro lento ou Destruidor: o time ataca bem mas fica vulnerável nos últimos minutos quando está cansado e os laterais não voltam a tempo",
+      "Falta de equilíbrio defensivo no meio-campo — sem Primeiro Volante cobrindo os espaços",
+    ],
+    solucoes: [
+      "Trocar um lateral ofensivo por um defensivo — o defensivo fecha como terceiro zagueiro quando o outro lateral sobe",
+      "Garantir ao menos um Primeiro Volante no meio para fazer a cobertura automática",
+      "Se os dois zagueiros forem Destruidores, trocar um por um perfil mais estático defensivamente",
+    ],
+  },
 ];
 
 // ── Serialização para o prompt ───────────────────────────────────────────────
@@ -184,6 +222,8 @@ export function buildKnowledgeContext(): string {
   lines.push("MEIO-CAMPO (CMF/DMF): Primeiro Volante (rastreia, faz bot, protege a defesa — pouco ofensivo) | Meia Versátil (marca e ataca) | Orquestrador (controle de ritmo, passe, não sobe muito) | Armador Criativo (passes de qualidade, mais ofensivo).");
 
   lines.push("LATERAIS (LB/RB): Lateral Ofensivo sobe e ataca. Lateral Defensivo recua e forma linha de três com os zagueiros quando o outro lateral sobe — o Primeiro Volante faz a cobertura no meio até o retorno.");
+
+  lines.push("ZAGUEIROS (CB): Destruidor — persegue o adversário que carrega a bola, saindo da posição original. Se os dois zagueiros são Destruidores + dois laterais Ofensivos, o time fica exposto sistematicamente (faz muitos gols mas toma muitos).");
 
   lines.push("GOLEIRO: Goleiro Ofensivo em geral não prejudica; cuidado apenas em casos extremos.");
 
