@@ -22,12 +22,21 @@ const BASE_URL = import.meta.env.BASE_URL ?? "/";
 const api = (path: string) => `${BASE_URL}api${path}`;
 
 // ── Types ─────────────────────────────────────────────────────────────────────
+interface SetorAvaliacao { nota: number; comentario: string; }
+interface Diagnostico { sintoma: string; causa: string; solucao: string; }
+
 interface AiAnalysis {
   estiloAtaque:         string;
   estiloDefesa:         string;
   formacaoRecomendada:  string;
   pontosFortes:         string[];
   pontosAtencao:        string[];
+  diagnosticos?:        Diagnostico[];
+  setores?: {
+    ataque:     SetorAvaliacao;
+    meioCampo:  SetorAvaliacao;
+    defesa:     SetorAvaliacao;
+  };
   resumoTatico:         string;
 }
 
@@ -51,9 +60,11 @@ interface ExtractedPlayer { name: string; position: string; }
 // Usa window.speechSynthesis — nativo, sem API key, sem backend.
 // Prefere vozes pt-BR quando disponíveis; fallback para qualquer voz pt-*.
 
-function pickVoice(): SpeechSynthesisVoice | null {
+function pickVoiceBestEffort(): SpeechSynthesisVoice | null {
   const voices = window.speechSynthesis.getVoices();
+  // Priority: Google pt-BR (Neural/Natural) > any pt-BR > any pt-* > null
   return (
+    voices.find(v => v.lang === "pt-BR" && /google/i.test(v.name)) ??
     voices.find(v => v.lang === "pt-BR") ??
     voices.find(v => v.lang.startsWith("pt")) ??
     null
@@ -62,10 +73,14 @@ function pickVoice(): SpeechSynthesisVoice | null {
 
 function useTTS() {
   const [speaking, setSpeaking] = useState(false);
-  const [error, setError]       = useState<string | null>(null);
+  const [noVoiceWarning, setNoVoiceWarning] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const supported = typeof window !== "undefined" && "speechSynthesis" in window;
+  // We track remaining sentences so stop() can abort the chain.
+  const remainingRef = useRef<string[]>([]);
 
   const stop = useCallback(() => {
+    remainingRef.current = [];
     if (supported) window.speechSynthesis.cancel();
     setSpeaking(false);
   }, [supported]);
@@ -74,27 +89,44 @@ function useTTS() {
     if (!supported) { setError("Seu browser não suporta leitura em voz."); return; }
     stop();
     setError(null);
+    setNoVoiceWarning(false);
 
-    // speechSynthesis.getVoices() pode estar vazio na primeira chamada —
-    // aguarda o evento voiceschanged se necessário.
+    // Split into sentences to avoid browser cutting off long utterances.
+    // Keep punctuation attached to the preceding sentence.
+    const sentences = text.match(/[^.!?]+[.!?]*/g)?.map(s => s.trim()).filter(Boolean) ?? [text];
+
     const doSpeak = () => {
-      const utt = new SpeechSynthesisUtterance(text);
-      const voice = pickVoice();
-      if (voice) utt.voice = voice;
-      utt.lang  = "pt-BR";
-      utt.rate  = 0.95;
-      utt.pitch = 1.0;
+      const voice = pickVoiceBestEffort();
+      if (!voice) {
+        setNoVoiceWarning(true);
+        // Continue anyway — the browser may still use a default voice
+      }
 
-      utt.onstart = () => setSpeaking(true);
-      utt.onend   = () => setSpeaking(false);
-      utt.onerror = (e) => {
-        // "interrupted" acontece quando stop() cancela — não é erro real
-        if (e.error !== "interrupted") {
-          setError("Erro na leitura em voz.");
-          setSpeaking(false);
-        }
+      remainingRef.current = [...sentences];
+
+      const speakNext = () => {
+        const sentence = remainingRef.current.shift();
+        if (!sentence) { setSpeaking(false); return; }
+
+        const utt = new SpeechSynthesisUtterance(sentence);
+        if (voice) utt.voice = voice;
+        utt.lang  = "pt-BR";
+        utt.rate  = 0.95;
+        utt.pitch = 1.0;
+
+        utt.onstart = () => setSpeaking(true);
+        utt.onend   = speakNext;
+        utt.onerror = (e) => {
+          if (e.error !== "interrupted") {
+            setError("Erro na leitura em voz.");
+            setSpeaking(false);
+          }
+        };
+
+        window.speechSynthesis.speak(utt);
       };
-      window.speechSynthesis.speak(utt);
+
+      speakNext();
     };
 
     if (window.speechSynthesis.getVoices().length > 0) {
@@ -106,7 +138,7 @@ function useTTS() {
 
   const active = speaking;
   const loading = false;
-  return { speak, stop, speaking, loading, active, supported, error };
+  return { speak, stop, speaking, loading, active, supported, error, noVoiceWarning };
 }
 
 // ── Player picker dialog ──────────────────────────────────────────────────────
@@ -385,8 +417,11 @@ export default function Analise() {
         `Sobre a defesa: ${aiAnalysis.estiloDefesa}`,
         `Pontos fortes: ${aiAnalysis.pontosFortes.join(". ")}.`,
         `Pontos de atenção: ${aiAnalysis.pontosAtencao.join(". ")}.`,
+        aiAnalysis.diagnosticos && aiAnalysis.diagnosticos.length > 0
+          ? `Diagnósticos: ${aiAnalysis.diagnosticos.map(d => `${d.sintoma}. Causa: ${d.causa}. Solução: ${d.solucao}`).join(". ")}`
+          : "",
         aiAnalysis.resumoTatico,
-      ].join(" ")
+      ].filter(Boolean).join(" ")
     : analysis
     ? [
         `Relatório APOLO. Overall do time: ${analysis.overallRating}. Química: ${analysis.chemistryScore}.`,
@@ -599,6 +634,11 @@ export default function Analise() {
                     Voz: {tts.error}
                   </p>
                 )}
+                {tts.noVoiceWarning && !tts.error && (
+                  <p className="mt-2 text-[11px] text-yellow-400/80">
+                    ⚠ Nenhuma voz em português encontrada no seu dispositivo. A leitura pode usar inglês.
+                  </p>
+                )}
               </div>
 
               <div className="p-5 space-y-5">
@@ -634,6 +674,62 @@ export default function Analise() {
                 {/* ── AI Sections ─────────────────────────────────────── */}
                 {aiAnalysis ? (
                   <div className="space-y-3">
+
+                    {/* Visual field — sector ratings */}
+                    {aiAnalysis.setores && (
+                      <div className="rounded-xl overflow-hidden border border-card-border bg-background">
+                        <p className="text-[9px] font-bold text-muted-foreground uppercase tracking-widest text-center pt-2 pb-1">Campo Tático</p>
+                        {/* Simplified pitch: 3 rows = ataque / meioCampo / defesa */}
+                        {(["ataque", "meioCampo", "defesa"] as const).map((setor) => {
+                          const cfg = {
+                            ataque:    { label: "Ataque",     color: "#ef4444", icon: "⚔" },
+                            meioCampo: { label: "Meio-Campo", color: "#f59e0b", icon: "◆" },
+                            defesa:    { label: "Defesa",     color: "#3b82f6", icon: "🛡" },
+                          }[setor];
+                          const s = aiAnalysis.setores![setor];
+                          const nota = Math.max(1, Math.min(10, s.nota));
+                          const pct = nota * 10;
+                          const barColor = nota >= 7 ? "#22c55e" : nota >= 5 ? "#f59e0b" : "#ef4444";
+                          return (
+                            <div key={setor}
+                              className="border-b border-card-border last:border-b-0 px-3 py-2.5 hover:bg-white/[0.02] transition-colors">
+                              <div className="flex items-center gap-3">
+                                <span className="text-sm flex-shrink-0 w-5 text-center">{cfg.icon}</span>
+                                <div className="flex-1 min-w-0">
+                                  <div className="flex items-center justify-between mb-1">
+                                    <span className="text-[10px] font-bold uppercase tracking-wider" style={{ color: cfg.color }}>
+                                      {cfg.label}
+                                    </span>
+                                    <span className="text-sm font-black font-mono" style={{ color: barColor }}>
+                                      {nota}/10
+                                    </span>
+                                  </div>
+                                  {/* Bar */}
+                                  <div className="h-1 rounded-full bg-white/5 overflow-hidden">
+                                    <div className="h-full rounded-full transition-all duration-700"
+                                      style={{ width: `${pct}%`, backgroundColor: barColor }} />
+                                  </div>
+                                  {s.comentario && (
+                                    <p className="text-[10px] text-muted-foreground mt-1 leading-relaxed">{s.comentario}</p>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Coach summary — full paragraph */}
+                    {aiAnalysis.resumoTatico && (
+                      <div className="bg-primary/5 border border-primary/20 rounded-xl px-4 py-3.5">
+                        <p className="text-[10px] font-bold text-primary uppercase tracking-widest mb-2 flex items-center gap-1.5">
+                          <BrainCircuit className="w-3 h-3" /> Análise do Treinador
+                        </p>
+                        <p className="text-sm text-foreground/90 leading-relaxed">{aiAnalysis.resumoTatico}</p>
+                      </div>
+                    )}
+
                     <AnalysisSection
                       icon={<Swords className="w-full h-full" />}
                       title="Estilo de Ataque"
@@ -687,6 +783,38 @@ export default function Analise() {
                         ))}
                       </ul>
                     </AnalysisSection>
+
+                    {/* Diagnostics — cause → effect → solution */}
+                    {aiAnalysis.diagnosticos && aiAnalysis.diagnosticos.length > 0 && (
+                      <AnalysisSection
+                        icon={<AlertTriangle className="w-full h-full" />}
+                        title="Diagnósticos Táticos"
+                        accentColor="#f97316"
+                      >
+                        <div className="space-y-3">
+                          {aiAnalysis.diagnosticos.map((d, i) => (
+                            <div key={i} className="border border-card-border rounded-lg overflow-hidden">
+                              <div className="bg-orange-500/8 border-b border-card-border px-3 py-1.5">
+                                <p className="text-[10px] font-bold text-orange-400 uppercase tracking-wider">
+                                  Sintoma {i + 1}
+                                </p>
+                                <p className="text-sm font-medium text-foreground">{d.sintoma}</p>
+                              </div>
+                              <div className="px-3 py-2 space-y-1.5">
+                                <p className="text-xs">
+                                  <span className="text-muted-foreground font-semibold">Causa: </span>
+                                  <span className="text-foreground/80">{d.causa}</span>
+                                </p>
+                                <p className="text-xs">
+                                  <span className="text-green-400 font-semibold">✓ Solução: </span>
+                                  <span className="text-foreground/80">{d.solucao}</span>
+                                </p>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </AnalysisSection>
+                    )}
                   </div>
                 ) : (
                   /* Fallback: heuristic only (Gemini unavailable) */

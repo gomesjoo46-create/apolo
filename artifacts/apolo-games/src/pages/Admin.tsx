@@ -582,6 +582,142 @@ function SugestoesPanel({ adminKey }: { adminKey: string }) {
 }
 
 // ────────────────────────────────────────────────────────────
+// Manager suggestions panel
+// ────────────────────────────────────────────────────────────
+interface ManagerSuggestion {
+  id: number; name: string; nationality: string | null; play_style: string | null;
+  description: string | null; screenshot_url: string | null;
+  submitted_by_username: string | null;
+  status: string; rejection_reason: string | null; created_at: string;
+}
+
+function ManagerSugestoesPanel({ adminKey }: { adminKey: string }) {
+  const [filter, setFilter] = useState("pending");
+  const [suggestions, setSuggestions] = useState<ManagerSuggestion[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState<number | null>(null);
+  const [rejectingId, setRejectingId] = useState<number | null>(null);
+  const [rejectReason, setRejectReason] = useState("");
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const r = await adminFetch(`/admin/manager-suggestions?status=${filter}`, adminKey);
+      const d = await r.json() as { suggestions?: ManagerSuggestion[] };
+      setSuggestions(d.suggestions ?? []);
+    } finally { setLoading(false); }
+  }, [adminKey, filter]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  async function approve(id: number) {
+    setBusy(id);
+    try {
+      const r = await adminFetch(`/admin/manager-suggestions/${id}/approve`, adminKey, { method: "PATCH" });
+      if (!r.ok) { const d = await r.json() as { error?: string }; alert(d.error ?? "Erro"); return; }
+      await load();
+    } finally { setBusy(null); }
+  }
+
+  async function doReject() {
+    if (!rejectingId) return;
+    setBusy(rejectingId);
+    try {
+      await adminFetch(`/admin/manager-suggestions/${rejectingId}/reject`, adminKey, {
+        method: "PATCH",
+        body: JSON.stringify({ reason: rejectReason || null }),
+      });
+      setRejectingId(null); setRejectReason(""); await load();
+    } finally { setBusy(null); }
+  }
+
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-gray-400">
+        Sugestões de técnicos enviadas pela comunidade. Apenas aprovar os que foram verificados como reais no eFootball Mobile.
+      </p>
+      {/* Filter tabs */}
+      <div className="flex gap-1 bg-gray-900 p-1 rounded-xl w-fit">
+        {(["pending", "approved", "rejected"] as const).map(s => (
+          <button key={s} onClick={() => setFilter(s)}
+            className={`px-3 py-1.5 rounded-lg text-sm font-medium capitalize transition-colors ${filter === s ? "bg-gray-700 text-white" : "text-gray-500 hover:text-gray-300"}`}>
+            {s === "pending" ? "Pendentes" : s === "approved" ? "Aprovadas" : "Rejeitadas"}
+          </button>
+        ))}
+      </div>
+
+      {loading ? (
+        <div className="text-center py-12 text-gray-500">Carregando…</div>
+      ) : suggestions.length === 0 ? (
+        <div className="text-center py-12 text-gray-500">
+          <p className="text-lg mb-1">Nenhuma sugestão</p>
+          <p className="text-sm">{filter === "pending" ? "Nenhuma aguardando revisão." : "Sem registros para esse filtro."}</p>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {suggestions.map(s => (
+            <div key={s.id} className="bg-gray-900 border border-gray-800 rounded-xl p-4">
+              <div className="flex items-start justify-between gap-4">
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap mb-1">
+                    <span className="font-semibold text-white">{s.name}</span>
+                    {s.nationality && <span className="text-gray-500 text-xs">· {s.nationality}</span>}
+                    {s.play_style && (
+                      <span className="px-1.5 py-0.5 rounded text-xs font-bold bg-blue-500/20 text-blue-400">
+                        {s.play_style}
+                      </span>
+                    )}
+                  </div>
+                  {s.description && (
+                    <p className="text-xs text-gray-400 mb-1 max-w-lg">{s.description}</p>
+                  )}
+                  <div className="flex items-center gap-3 text-xs text-gray-600">
+                    {s.submitted_by_username && <span>por <span className="text-gray-400">{s.submitted_by_username}</span></span>}
+                    <span>{new Date(s.created_at).toLocaleDateString("pt-BR")}</span>
+                    {s.screenshot_url && (
+                      <a href={s.screenshot_url} target="_blank" rel="noopener noreferrer"
+                        className="text-blue-500 hover:text-blue-300">Print ↗</a>
+                    )}
+                  </div>
+                  {s.status === "rejected" && s.rejection_reason && (
+                    <p className="text-xs text-red-400 mt-1">Motivo: {s.rejection_reason}</p>
+                  )}
+                  {rejectingId === s.id && (
+                    <div className="mt-3 flex items-center gap-2">
+                      <input autoFocus value={rejectReason} onChange={e => setRejectReason(e.target.value)}
+                        placeholder="Motivo da rejeição (opcional)…"
+                        className="flex-1 bg-gray-800 border border-gray-700 rounded-lg px-3 py-1.5 text-sm text-white focus:border-red-500 focus:outline-none" />
+                      <button onClick={() => void doReject()} disabled={busy === s.id}
+                        className="px-3 py-1.5 bg-red-500 hover:bg-red-400 disabled:opacity-50 text-black text-xs font-bold rounded-lg">
+                        Confirmar
+                      </button>
+                      <button onClick={() => { setRejectingId(null); setRejectReason(""); }}
+                        className="text-gray-500 hover:text-gray-300 text-xs px-2">Cancelar</button>
+                    </div>
+                  )}
+                </div>
+                {s.status === "pending" && rejectingId !== s.id && (
+                  <div className="flex items-center gap-2 flex-shrink-0">
+                    <button onClick={() => void approve(s.id)} disabled={busy === s.id}
+                      className="px-3 py-1.5 bg-green-500 hover:bg-green-400 disabled:opacity-50 text-black text-xs font-bold rounded-lg transition-colors">
+                      {busy === s.id ? "…" : "Aprovar"}
+                    </button>
+                    <button onClick={() => { setRejectingId(s.id); setRejectReason(""); }}
+                      className="px-3 py-1.5 border border-red-500/50 text-red-400 hover:bg-red-500/10 text-xs font-bold rounded-lg transition-colors">
+                      Rejeitar
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ────────────────────────────────────────────────────────────
 // pesdb.net scraper panel
 // ────────────────────────────────────────────────────────────
 interface PesdbStatus {
@@ -802,7 +938,7 @@ export default function Admin() {
     const stored = getStoredKey();
     return stored || null;
   });
-  const [tab, setTab] = useState<"sync" | "players" | "suggestions" | "pesdb">("sync");
+  const [tab, setTab] = useState<"sync" | "players" | "suggestions" | "managers" | "pesdb">("sync");
   const [stats, setStats] = useState<{ totalPlayers: number; totalCards: number } | null>(null);
   const [players, setPlayers] = useState<AdminPlayer[]>([]);
   const [total, setTotal] = useState(0);
@@ -882,7 +1018,7 @@ export default function Admin() {
       {/* Tabs */}
       <div className="border-b border-gray-800 px-6">
         <div className="flex gap-1">
-          {([["sync", "Sincronização"], ["players", "Jogadores & Cartas"], ["suggestions", "Sugestões"], ["pesdb", "Import pesdb"]] as const).map(([k, label]) => (
+          {([["sync", "Sincronização"], ["players", "Jogadores & Cartas"], ["suggestions", "Sugestões"], ["managers", "Técnicos"], ["pesdb", "Import pesdb"]] as const).map(([k, label]) => (
             <button key={k} onClick={() => setTab(k)}
               className={`px-4 py-3 text-sm font-medium border-b-2 transition-colors ${tab === k ? "border-green-500 text-green-400" : "border-transparent text-gray-500 hover:text-gray-300"}`}>
               {label}
@@ -898,6 +1034,7 @@ export default function Admin() {
         )}
 
         {tab === "suggestions" && <SugestoesPanel adminKey={key} />}
+        {tab === "managers" && <ManagerSugestoesPanel adminKey={key} />}
         {tab === "pesdb" && <PesdbPanel adminKey={key} />}
 
         {tab === "players" && (

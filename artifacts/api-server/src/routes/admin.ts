@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { eq, like, and, desc, count, sql } from "drizzle-orm";
-import { db, playersTable, playerCardsTable, cardSuggestionsTable, CARD_VARIANTS } from "@workspace/db";
+import { db, playersTable, playerCardsTable, cardSuggestionsTable, managersTable, CARD_VARIANTS } from "@workspace/db";
 import { status as pesdbStatus, startPhase1, runPhase2Batch, stopScrape } from "../scripts/scrape-pesdb.js";
 
 const router = Router();
@@ -510,51 +510,57 @@ router.patch("/admin/suggestions/:id/approve", async (req, res): Promise<void> =
     res.status(409).json({ error: "Suggestion already reviewed" }); return;
   }
 
+  const cardValues = {
+    playerId: suggestion.playerId,
+    variant: suggestion.variant,
+    overall: suggestion.overall,
+    pace: suggestion.pace,
+    shooting: suggestion.shooting,
+    passing: suggestion.passing,
+    dribbling: suggestion.dribbling,
+    defending: suggestion.defending,
+    physical: suggestion.physical,
+    growthType: suggestion.growthType,
+    maxPace: suggestion.maxPace,
+    maxShooting: suggestion.maxShooting,
+    maxPassing: suggestion.maxPassing,
+    maxDribbling: suggestion.maxDribbling,
+    maxDefending: suggestion.maxDefending,
+    maxPhysical: suggestion.maxPhysical,
+    skills: suggestion.skills,
+    source: "community" as const,
+  };
+
   // Upsert the player_card — if variant already exists, overwrite with community data
   await db
     .insert(playerCardsTable)
-    .values({
-      playerId: suggestion.playerId,
-      variant: suggestion.variant,
-      overall: suggestion.overall,
-      pace: suggestion.pace,
-      shooting: suggestion.shooting,
-      passing: suggestion.passing,
-      dribbling: suggestion.dribbling,
-      defending: suggestion.defending,
-      physical: suggestion.physical,
-      growthType: suggestion.growthType,
-      maxPace: suggestion.maxPace,
-      maxShooting: suggestion.maxShooting,
-      maxPassing: suggestion.maxPassing,
-      maxDribbling: suggestion.maxDribbling,
-      maxDefending: suggestion.maxDefending,
-      maxPhysical: suggestion.maxPhysical,
-      skills: suggestion.skills,
-      source: "community",
-    })
+    .values(cardValues)
     .onConflictDoUpdate({
       target: [playerCardsTable.playerId, playerCardsTable.variant],
-      set: {
-        overall: suggestion.overall,
-        pace: suggestion.pace,
-        shooting: suggestion.shooting,
-        passing: suggestion.passing,
-        dribbling: suggestion.dribbling,
-        defending: suggestion.defending,
-        physical: suggestion.physical,
-        growthType: suggestion.growthType,
-        maxPace: suggestion.maxPace,
-        maxShooting: suggestion.maxShooting,
-        maxPassing: suggestion.maxPassing,
-        maxDribbling: suggestion.maxDribbling,
-        maxDefending: suggestion.maxDefending,
-        maxPhysical: suggestion.maxPhysical,
-        skills: suggestion.skills,
-        source: "community",
-        updatedAt: new Date(),
-      },
+      set: { ...cardValues, updatedAt: new Date() },
     });
+
+  // If the suggested variant is NOT Base, check whether this player already has a Base card.
+  // If not (e.g. a brand-new community player), also create a Base card so the player
+  // appears in public player lists and the catalog immediately.
+  if (suggestion.variant !== "Base") {
+    const [existingBase] = await db
+      .select({ id: playerCardsTable.id })
+      .from(playerCardsTable)
+      .where(and(
+        eq(playerCardsTable.playerId, suggestion.playerId),
+        eq(playerCardsTable.variant, "Base"),
+      ));
+
+    if (!existingBase) {
+      await db
+        .insert(playerCardsTable)
+        .values({ ...cardValues, variant: "Base", growthType: null,
+          maxPace: null, maxShooting: null, maxPassing: null,
+          maxDribbling: null, maxDefending: null, maxPhysical: null })
+        .onConflictDoNothing();
+    }
+  }
 
   await db
     .update(cardSuggestionsTable)
@@ -578,6 +584,79 @@ router.patch("/admin/suggestions/:id/reject", async (req, res): Promise<void> =>
     .returning({ id: cardSuggestionsTable.id });
 
   if (!updated) { res.status(404).json({ error: "Suggestion not found" }); return; }
+  res.json({ ok: true });
+});
+
+// ── Manager suggestion admin endpoints ───────────────────────────────────────
+
+// GET /api/admin/manager-suggestions
+router.get("/admin/manager-suggestions", async (req, res): Promise<void> => {
+  const status = req.query["status"] as string | undefined;
+  const result = await db.execute(sql`
+    SELECT ms.id, ms.name, ms.nationality, ms.play_style, ms.supported_formations,
+           ms.description, ms.screenshot_url, ms.submitted_by_username,
+           ms.status, ms.rejection_reason, ms.reviewed_at, ms.created_at
+    FROM manager_suggestions ms
+    WHERE ${status ? sql`ms.status = ${status}` : sql`1=1`}
+    ORDER BY ms.created_at DESC
+  `);
+  // db.execute returns a pg Result object — extract .rows
+  const rows = Array.isArray(result) ? result : (result as { rows?: unknown[] }).rows ?? [];
+  res.json({ suggestions: rows, total: rows.length });
+});
+
+// PATCH /api/admin/manager-suggestions/:id/approve — insert into managers table
+router.patch("/admin/manager-suggestions/:id/approve", async (req, res): Promise<void> => {
+  const id = parseInt(req.params["id"] ?? "", 10);
+  if (isNaN(id)) { res.status(400).json({ error: "Invalid id" }); return; }
+
+  type MgrRow = { id: number; name: string; nationality: string | null; play_style: string | null; supported_formations: string[] | null; description: string | null; status: string };
+  const mgrResult = await db.execute(sql`SELECT * FROM manager_suggestions WHERE id = ${id}`);
+  const mgrRows = (Array.isArray(mgrResult) ? mgrResult : (mgrResult as { rows?: unknown[] }).rows ?? []) as MgrRow[];
+  const row = mgrRows[0];
+
+  if (!row) { res.status(404).json({ error: "Not found" }); return; }
+  if (row.status !== "pending") { res.status(409).json({ error: "Already reviewed" }); return; }
+
+  // Build overrides from request body (admin can correct fields before approving)
+  const body = (req.body ?? {}) as {
+    name?: string; nationality?: string; playStyle?: string;
+    supportedFormations?: string[]; possession?: number; pressing?: number;
+    attacking?: number; defending?: number; description?: string;
+  };
+
+  await db.insert(managersTable).values({
+    name: body.name ?? row.name,
+    nationality: body.nationality ?? row.nationality ?? "Desconhecida",
+    playStyle: body.playStyle ?? row.play_style ?? "Desconhecido",
+    supportedFormations: body.supportedFormations ?? row.supported_formations ?? [],
+    possession: body.possession ?? null,
+    pressing: body.pressing ?? null,
+    attacking: body.attacking ?? null,
+    defending: body.defending ?? null,
+    description: body.description ?? row.description ?? null,
+  }).onConflictDoNothing();
+
+  await db.execute(sql`
+    UPDATE manager_suggestions
+    SET status = 'approved', reviewed_at = NOW(), updated_at = NOW()
+    WHERE id = ${id}
+  `);
+
+  res.json({ ok: true });
+});
+
+// PATCH /api/admin/manager-suggestions/:id/reject
+router.patch("/admin/manager-suggestions/:id/reject", async (req, res): Promise<void> => {
+  const id = parseInt(req.params["id"] ?? "", 10);
+  if (isNaN(id)) { res.status(400).json({ error: "Invalid id" }); return; }
+  const { reason } = (req.body ?? {}) as { reason?: string };
+  await db.execute(sql`
+    UPDATE manager_suggestions
+    SET status = 'rejected', rejection_reason = ${reason ?? null},
+        reviewed_at = NOW(), updated_at = NOW()
+    WHERE id = ${id}
+  `);
   res.json({ ok: true });
 });
 

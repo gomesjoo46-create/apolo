@@ -1,0 +1,14 @@
+Carta aprovada não aparece (crítico):
+Uma sugestão de carta foi aprovada no painel de admin (jogador: Patrick Vieira), mas não aparece em nenhuma tela pública (Jogadores, Catálogo, Comparador). Investigue e corrija:
+Verifique se o registro está sendo salvo na tabela/coleção que as telas públicas realmente leem, ou se fica preso numa tabela separada de "aprovados" nunca sincronizada com a principal.
+Confirme se a aprovação cria corretamente um novo jogador (se não existir) ou vincula à carta certa (se já existir), sem erro de nome como visto antes.
+Reporte exatamente onde a informação se perde. Teste aprovando uma nova sugestão de exemplo e confirme visualmente que ela aparece em "Jogadores" logo depois.
+2. Gerentes/Técnicos com nomes que não existem no jogo:
+Remova a lista fixa de técnicos que foi gerada anteriormente sem verificação. Ao invés de recriar uma lista fixa (que pode estar errada ou desatualizada), aplique a mesma lógica do "Sugerir Carta" para técnicos: usuários podem sugerir um técnico via print (upload de imagem, lido pela IA), caindo em fila de aprovação do admin, igual funciona para jogadores. Mantenha só como técnicos "oficiais" pré-cadastrados aqueles que eu confirmar manualmente (por exemplo, Rúben Amorim, verificado como técnico atual real do jogo).
+3. Comando de voz na Análise de Time não funciona:
+A leitura de voz continua não funcional (ver problema anterior de "Voice not found"). Implemente com a melhor voz disponível no navegador (speechSynthesis.getVoices(), priorizando vozes "Google português do Brasil" ou Natural/Neural se existirem no dispositivo). Divida o texto em blocos por frase para garantir leitura completa sem cortes. Se nenhuma voz em português estiver disponível no navegador do usuário, mostre um aviso claro (não falhe silenciosamente).
+4. Análise de Time — resultado muito curto/genérico:
+O resultado da análise atual é raso demais. Ajuste o prompt enviado à IA para:
+Usar como base de conhecimento o documento tático interno do Apolo Games (fluxo de diagnóstico: formação → estilos de jogo → padrão de sintomas como "marca muito, sofre muito").
+Apresentar a análise em formato visual de "plano de jogo" — um campo (mesmo que simplificado, com posições marcadas) mostrando pontos fortes/fracos por setor, não só texto corrido.
+Garantir que a resposta pareça um raciocínio humano de treinador (causa → efeito → recomendação prática), não um resumo genérico de IA.
