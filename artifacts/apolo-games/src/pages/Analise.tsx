@@ -659,24 +659,64 @@ export default function Analise() {
   ] : [];
 
   // ── Screenshot extraction handler ─────────────────────────────────────────
+  //
+  // Multi-strategy search: Gemini may return "Vini Jr." or "L. Messi" while the DB
+  // has "Vinícius Júnior" or "Lionel Messi". We try progressively looser queries.
+  async function searchPlayerBestEffort(rawName: string): Promise<Player | null> {
+    const trySearch = async (q: string): Promise<Player[] | null> => {
+      try {
+        const r = await fetch(api(`/players?search=${encodeURIComponent(q.trim())}&limit=5`));
+        if (!r.ok) return null;
+        const d = await r.json() as { players: Player[] };
+        return d.players?.length ? d.players : null;
+      } catch { return null; }
+    };
+
+    // Normalise: strip dots used as initials, remove extra spaces
+    const clean = rawName.replace(/\b([A-Z])\./g, "$1").replace(/\s+/g, " ").trim();
+
+    // Strategy 1: full name (as Gemini returned it)
+    const r1 = await trySearch(rawName);
+    if (r1?.[0]) return r1[0];
+
+    // Strategy 2: cleaned name (dots removed from initials)
+    if (clean !== rawName) {
+      const r2 = await trySearch(clean);
+      if (r2?.[0]) return r2[0];
+    }
+
+    // Strategy 3: tokens of ≥ 4 chars, from last to first (surname usually identifies player)
+    const tokens = clean.split(/\s+/).filter(t => t.length >= 4);
+    for (const token of [...tokens].reverse()) {
+      const r3 = await trySearch(token);
+      if (r3) {
+        // Among results prefer the one whose name contains most tokens from the original name
+        const scored = r3.map(p => ({
+          p,
+          score: tokens.filter(t => p.name.toLowerCase().includes(t.toLowerCase())).length,
+        }));
+        const best = scored.sort((a, b) => b.score - a.score)[0];
+        if (best && best.score > 0) return best.p;
+      }
+    }
+
+    return null;
+  }
+
   async function handleExtracted(detectedFormation: string | null, extractedPlayers: ExtractedPlayer[]) {
     if (detectedFormation) setFormation(detectedFormation);
 
-    if (extractedPlayers.length === 0) return;
+    // Filter out entries where Gemini returned null/empty name
+    const validPlayers = extractedPlayers.filter(ep => ep.name && ep.name.trim().length > 1);
+    if (validPlayers.length === 0) return;
     setAutoLoading(true);
 
-    // Search for each player name and auto-add the best match
     const added: Player[] = [...selectedPlayers];
-    for (const ep of extractedPlayers.slice(0, 11 - selectedPlayers.length)) {
-      try {
-        const resp = await fetch(api(`/players?search=${encodeURIComponent(ep.name)}&limit=1`));
-        if (!resp.ok) continue;
-        const data = await resp.json() as { players: Player[] };
-        const match = data.players?.[0];
-        if (match && !added.find(p => p.id === match.id)) {
-          added.push(match);
-        }
-      } catch { /* skip */ }
+    for (const ep of validPlayers.slice(0, 11 - selectedPlayers.length)) {
+      const match = await searchPlayerBestEffort(ep.name.trim());
+      if (match && !added.find(p => p.id === match.id)) {
+        added.push(match);
+      }
     }
     setSelectedPlayers(added);
     setAutoLoading(false);

@@ -122,7 +122,7 @@ router.get("/players", async (req, res): Promise<void> => {
   const conditions: SQL[] = [];
   if (position) conditions.push(eq(playersTable.position, position));
   if (club) conditions.push(eq(playersTable.club, club));
-  if (search) conditions.push(like(playersTable.name, `%${search}%`));
+  if (search) conditions.push(sql`unaccent(${playersTable.name}) ILIKE unaccent(${'%' + search + '%'})`);
   if (minOverall != null) conditions.push(gte(playerCardsTable.overall, Number(minOverall)));
   if (maxOverall != null) conditions.push(lte(playerCardsTable.overall, Number(maxOverall)));
 

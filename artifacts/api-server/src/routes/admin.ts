@@ -540,26 +540,50 @@ router.patch("/admin/suggestions/:id/approve", async (req, res): Promise<void> =
       set: { ...cardValues, updatedAt: new Date() },
     });
 
-  // If the suggested variant is NOT Base, check whether this player already has a Base card.
-  // If not (e.g. a brand-new community player), also create a Base card so the player
-  // appears in public player lists and the catalog immediately.
+  // If the suggested variant is NOT Base, ensure this player has a Base card with real stats
+  // so they appear in GET /api/players (which requires isNotNull(overall) on the Base card).
+  //
+  // Three cases:
+  //  a) No Base card at all → insert one from suggestion stats
+  //  b) Base card exists but overall is null (synced player with no stats yet) → UPDATE with real stats
+  //  c) Base card exists with a real overall → leave it alone
   if (suggestion.variant !== "Base") {
     const [existingBase] = await db
-      .select({ id: playerCardsTable.id })
+      .select({ id: playerCardsTable.id, overall: playerCardsTable.overall })
       .from(playerCardsTable)
       .where(and(
         eq(playerCardsTable.playerId, suggestion.playerId),
         eq(playerCardsTable.variant, "Base"),
       ));
 
+    const baseCardValues = {
+      ...cardValues,
+      variant: "Base" as const,
+      growthType: null,
+      maxPace: null, maxShooting: null, maxPassing: null,
+      maxDribbling: null, maxDefending: null, maxPhysical: null,
+    };
+
     if (!existingBase) {
-      await db
-        .insert(playerCardsTable)
-        .values({ ...cardValues, variant: "Base", growthType: null,
-          maxPace: null, maxShooting: null, maxPassing: null,
-          maxDribbling: null, maxDefending: null, maxPhysical: null })
-        .onConflictDoNothing();
+      // Case a: brand-new community player — create Base card
+      await db.insert(playerCardsTable).values(baseCardValues).onConflictDoNothing();
+    } else if (existingBase.overall === null) {
+      // Case b: player was synced but Base card has no stats — fill in from the suggestion
+      await db.update(playerCardsTable)
+        .set({
+          overall: suggestion.overall,
+          pace: suggestion.pace,
+          shooting: suggestion.shooting,
+          passing: suggestion.passing,
+          dribbling: suggestion.dribbling,
+          defending: suggestion.defending,
+          physical: suggestion.physical,
+          source: "community" as const,
+          updatedAt: new Date(),
+        })
+        .where(eq(playerCardsTable.id, existingBase.id));
     }
+    // Case c: Base card with real overall already exists — no action needed
   }
 
   await db
