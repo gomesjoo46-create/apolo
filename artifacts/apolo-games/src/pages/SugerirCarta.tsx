@@ -481,8 +481,10 @@ export default function SugerirCarta() {
   const { isAuthenticated, isLoading: authLoading, token } = useAuth();
   const [showLogin, setShowLogin] = useState(false);
 
-  type FlowStep = "image" | "form";
+  type FlowStep = "image" | "confirm" | "form";
   const [flowStep, setFlowStep] = useState<FlowStep>("image");
+  // Player auto-matched from DB during AI analysis (used in confirm step)
+  const [autoMatchedPlayer, setAutoMatchedPlayer] = useState<{ id: number; name: string; club: string } | null>(null);
   const [aiResult, setAiResult] = useState<AIResult | null>(null);
   const [aiPreviewUrl, setAiPreviewUrl] = useState<string>("");
 
@@ -592,55 +594,31 @@ export default function SugerirCarta() {
       });
     }
 
-    // Pre-fill player search with AI-detected name + auto-select first match
+    // Exact name lookup — only accept if DB name matches AI name exactly (case-insensitive)
+    // No fuzzy/partial matching to prevent wrong player associations (e.g. "Patrick Vieira" → "Leo Vieira")
     if (result.playerName) {
       setSearch(result.playerName);
       void (async () => {
         try {
-          // Strategy 1: full name
-          const trySearch = async (q: string) => {
-            const res = await fetch(api(`/players?search=${encodeURIComponent(q)}&limit=5`));
-            const data = await res.json() as { players?: { id: number; name: string; club: string }[] };
-            return data.players?.[0] ?? null;
-          };
-
-          let match = await trySearch(result.playerName);
-
-          // Strategy 2: last word (sobrenome)
-          if (!match) {
-            const words = result.playerName.trim().split(/\s+/);
-            const lastName = words[words.length - 1];
-            if (lastName && lastName.length >= 3 && lastName !== result.playerName) {
-              match = await trySearch(lastName);
-            }
-          }
-
-          // Strategy 3: each word except last
-          if (!match) {
-            const words = result.playerName.trim().split(/\s+/);
-            for (const word of words.slice(0, -1)) {
-              if (word.length < 4) continue;
-              match = await trySearch(word);
-              if (match) break;
-            }
-          }
-
-          if (match) {
-            setSelectedPlayer({ id: match.id, name: match.name, club: match.club });
-            setSearch("");
-          }
-          // If still no match: aiResult.playerName serves as fallback for backend
+          const res = await fetch(api(`/players?search=${encodeURIComponent(result.playerName)}&limit=10`));
+          const data = await res.json() as { players?: { id: number; name: string; club: string }[] };
+          const aiNameLower = result.playerName.trim().toLowerCase();
+          // Only accept an exact case-insensitive full-name match
+          const exact = data.players?.find(p => p.name.toLowerCase() === aiNameLower) ?? null;
+          setAutoMatchedPlayer(exact);
         } catch {
-          // silencioso — backend fará fuzzy match pelo playerName
+          setAutoMatchedPlayer(null);
         }
       })();
+    } else {
+      setAutoMatchedPlayer(null);
     }
 
-    setFlowStep("form");
+    setFlowStep("confirm");
   }
 
   function resetForm() {
-    setAiResult(null); setAiPreviewUrl("");
+    setAiResult(null); setAiPreviewUrl(""); setAutoMatchedPlayer(null);
     setSelectedPlayer(null); setSearch("");
     setStats(Object.fromEntries(STAT_FIELDS.map(f => [f, ""])) as Record<StatField, string>);
     setMaxStats(Object.fromEntries(STAT_FIELDS.map(f => [f, ""])) as Record<StatField, string>);
@@ -666,11 +644,13 @@ export default function SugerirCarta() {
         growthType: growthType || null,
         skills,
       };
-      // Use DB-matched player if available, otherwise send name for server-side fuzzy match
+      // Use DB-matched player if available, otherwise send exact AI name for server-side exact match / creation
       if (selectedPlayer) {
         body.playerId = selectedPlayer.id;
       } else if (aiResult?.playerName) {
         body.playerName = aiResult.playerName;
+        // Pass position so backend can create a correct player record if needed
+        if (aiResult.position) body.playerPosition = aiResult.position;
       }
       // Attach the AI-analyzed card screenshot so admin can see the source
       if (aiPreviewUrl) body.screenshotUrl = aiPreviewUrl;
@@ -861,6 +841,119 @@ export default function SugerirCarta() {
                 </div>
               </div>
               <ImageUploadStep onAnalyzed={handleAIResult} onSkip={() => setFlowStep("form")} />
+            </section>
+          )}
+
+          {/* Step 0.5: Confirmation — verify AI-detected player before proceeding */}
+          {flowStep === "confirm" && aiResult && (
+            <section className="bg-gray-900 border border-gray-800 rounded-2xl overflow-hidden">
+              {/* Header */}
+              <div className="px-5 py-4 border-b border-gray-800 flex items-center gap-3">
+                <div className="w-8 h-8 rounded-lg bg-green-500/10 flex items-center justify-center flex-shrink-0">
+                  <CheckCircle2 className="w-4 h-4 text-green-400" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-semibold text-white">Carta reconhecida — confirme o jogador</h2>
+                  <p className="text-xs text-gray-500">Verifique se a IA identificou corretamente antes de prosseguir.</p>
+                </div>
+              </div>
+
+              <div className="p-5 flex flex-col sm:flex-row gap-5">
+                {/* Card image thumbnail */}
+                {aiPreviewUrl && (
+                  <img src={aiPreviewUrl} alt="Print da carta"
+                    className="w-full sm:w-36 h-44 object-cover rounded-xl border border-gray-700 flex-shrink-0 self-start" />
+                )}
+
+                <div className="flex-1 space-y-4">
+                  {/* AI-detected info */}
+                  <div className="space-y-2">
+                    <p className="text-xs text-gray-500 uppercase tracking-widest">Jogador identificado pela IA</p>
+                    <p className="text-2xl font-bold text-white">{aiResult.playerName ?? "—"}</p>
+                    <div className="flex flex-wrap gap-2 text-xs">
+                      {aiResult.position && (
+                        <span className="px-2 py-0.5 rounded-full bg-gray-800 border border-gray-700 text-gray-300 font-mono">
+                          {aiResult.position}
+                        </span>
+                      )}
+                      {aiResult.club && (
+                        <span className="px-2 py-0.5 rounded-full bg-gray-800 border border-gray-700 text-gray-300">
+                          {aiResult.club}
+                        </span>
+                      )}
+                      {aiResult.variant && (
+                        <span className="px-2 py-0.5 rounded-full border font-medium"
+                          style={{
+                            borderColor: `${VARIANT_COLORS[aiResult.variant] ?? "#6b7280"}50`,
+                            color: VARIANT_COLORS[aiResult.variant] ?? "#6b7280",
+                            backgroundColor: `${VARIANT_COLORS[aiResult.variant] ?? "#6b7280"}15`,
+                          }}>
+                          {aiResult.variant}
+                        </span>
+                      )}
+                      {aiResult.overall && (
+                        <span className="px-2 py-0.5 rounded-full bg-gray-800 border border-gray-700 text-gray-300 font-mono">
+                          OVR {aiResult.overall}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* DB match status */}
+                  <div className={`rounded-xl px-4 py-3 border text-sm ${
+                    autoMatchedPlayer
+                      ? "bg-green-500/8 border-green-500/30"
+                      : "bg-yellow-500/8 border-yellow-500/30"
+                  }`}>
+                    {autoMatchedPlayer ? (
+                      <div className="flex items-start gap-2">
+                        <CheckCircle2 className="w-4 h-4 text-green-400 mt-0.5 flex-shrink-0" />
+                        <div>
+                          <p className="text-green-300 font-semibold">Encontrado no banco de dados</p>
+                          <p className="text-gray-400 text-xs mt-0.5">
+                            {autoMatchedPlayer.name} · {autoMatchedPlayer.club}
+                          </p>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex items-start gap-2">
+                        <AlertCircle className="w-4 h-4 text-yellow-400 mt-0.5 flex-shrink-0" />
+                        <div>
+                          <p className="text-yellow-300 font-semibold">Jogador novo — não está no banco</p>
+                          <p className="text-gray-400 text-xs mt-0.5">
+                            Será criado automaticamente com o nome "{aiResult.playerName}" como novo registro.
+                          </p>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Action buttons */}
+                  <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                    <button type="button"
+                      onClick={() => {
+                        if (autoMatchedPlayer) setSelectedPlayer(autoMatchedPlayer);
+                        setFlowStep("form");
+                      }}
+                      className="flex-1 py-2.5 rounded-xl font-bold text-sm bg-green-500 hover:bg-green-400 text-black transition-colors">
+                      ✓ Confirmar e preencher formulário
+                    </button>
+                    <button type="button"
+                      onClick={() => {
+                        setSelectedPlayer(null);
+                        setSearch(aiResult.playerName ?? "");
+                        setFlowStep("form");
+                      }}
+                      className="flex-1 py-2.5 rounded-xl font-semibold text-sm border border-gray-700 text-gray-300 hover:border-gray-500 hover:text-white transition-colors">
+                      ✎ Corrigir jogador manualmente
+                    </button>
+                  </div>
+                  <button type="button" onClick={resetForm}
+                    className="text-xs text-gray-600 hover:text-gray-400 transition-colors">
+                    ← Voltar e enviar outro print
+                  </button>
+                </div>
+              </div>
             </section>
           )}
 

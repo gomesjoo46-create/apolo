@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { eq, desc, like, or } from "drizzle-orm";
+import { eq, desc, ilike } from "drizzle-orm";
 import { db, cardSuggestionsTable, playersTable } from "@workspace/db";
 import { requireAuth, type AuthRequest } from "./auth";
 import type { Request, Response } from "express";
@@ -12,57 +12,57 @@ const VALID_SUGGESTION_VARIANTS = [
 
 const num = (v: unknown) => (v != null && v !== "" ? Number(v) : null);
 
-/** Fuzzy player lookup by name string.
- *  Tries: exact id → full name LIKE → last word LIKE → any word LIKE */
-async function resolvePlayer(
+/**
+ * Resolve player from playerId OR exact playerName match.
+ * If playerId is provided → exact ID lookup.
+ * If playerName is provided → case-insensitive EXACT full-name match only (no partial/fuzzy).
+ * If no match found → creates a new player record with the exact AI-detected name.
+ * Never does partial/substring matching to avoid associating wrong players.
+ */
+async function resolveOrCreatePlayer(
   playerId: unknown,
   playerName: unknown,
-): Promise<{ id: number; name: string } | null> {
-  // 1. Numeric ID provided
+  playerPosition: unknown,
+): Promise<{ id: number; name: string; isNew: boolean }> {
+  // 1. Numeric ID provided → exact ID lookup
   if (playerId != null && playerId !== "") {
     const [p] = await db
       .select({ id: playersTable.id, name: playersTable.name })
       .from(playersTable)
       .where(eq(playersTable.id, Number(playerId)));
-    return p ?? null;
+    if (!p) throw new Error(`Jogador com ID ${playerId} não encontrado`);
+    return { ...p, isNew: false };
   }
 
-  // 2. Name-based fuzzy search
+  // 2. Name-based lookup — EXACT case-insensitive full name only
   const name = typeof playerName === "string" ? playerName.trim() : "";
-  if (!name) return null;
+  if (!name) throw new Error("Informe playerId ou playerName");
 
-  // Try full name first
-  const [full] = await db
+  const [exact] = await db
     .select({ id: playersTable.id, name: playersTable.name })
     .from(playersTable)
-    .where(like(playersTable.name, `%${name}%`))
+    .where(ilike(playersTable.name, name))
     .limit(1);
-  if (full) return full;
 
-  // Try last word (usually last name / surname)
-  const words = name.split(/\s+/);
-  const lastName = words[words.length - 1];
-  if (lastName && lastName.length >= 3) {
-    const [byLast] = await db
-      .select({ id: playersTable.id, name: playersTable.name })
-      .from(playersTable)
-      .where(like(playersTable.name, `%${lastName}%`))
-      .limit(1);
-    if (byLast) return byLast;
-  }
+  if (exact) return { ...exact, isNew: false };
 
-  // Try each remaining word (skip very short ones)
-  for (const word of words.slice(0, -1)) {
-    if (word.length < 4) continue;
-    const [byWord] = await db
-      .select({ id: playersTable.id, name: playersTable.name })
-      .from(playersTable)
-      .where(like(playersTable.name, `%${word}%`))
-      .limit(1);
-    if (byWord) return byWord;
-  }
+  // 3. No exact match → create a new player record with the exact AI name
+  const position =
+    typeof playerPosition === "string" && playerPosition.trim()
+      ? playerPosition.trim()
+      : "CF";
 
-  return null;
+  const [created] = await db
+    .insert(playersTable)
+    .values({
+      name,
+      club: "Não informado",
+      position,
+      externalId: `ai_suggestion_${Date.now()}`,
+    })
+    .returning({ id: playersTable.id, name: playersTable.name });
+
+  return { ...created!, isNew: true };
 }
 
 // ── POST /api/suggestions — submit a card suggestion ─────────────────────
@@ -70,7 +70,8 @@ router.post("/suggestions", requireAuth, async (req: Request, res: Response): Pr
   const { userId, username } = (req as AuthRequest).user;
 
   const {
-    playerId, playerName, variant, overall, pace, shooting, passing, dribbling, defending, physical,
+    playerId, playerName, playerPosition,
+    variant, overall, pace, shooting, passing, dribbling, defending, physical,
     growthType, maxPace, maxShooting, maxPassing, maxDribbling, maxDefending, maxPhysical,
     skills, screenshotUrl, detailedStats,
   } = (req.body ?? {}) as Record<string, unknown>;
@@ -88,11 +89,11 @@ router.post("/suggestions", requireAuth, async (req: Request, res: Response): Pr
     return;
   }
 
-  const player = await resolvePlayer(playerId, playerName);
-  if (!player) {
-    res.status(404).json({
-      error: `Jogador "${playerName ?? playerId}" não encontrado no banco. Busque manualmente pelo nome.`,
-    });
+  let player: { id: number; name: string; isNew: boolean };
+  try {
+    player = await resolveOrCreatePlayer(playerId, playerName, playerPosition);
+  } catch (err: unknown) {
+    res.status(400).json({ error: err instanceof Error ? err.message : "Erro ao resolver jogador" });
     return;
   }
 
@@ -124,7 +125,7 @@ router.post("/suggestions", requireAuth, async (req: Request, res: Response): Pr
     })
     .returning();
 
-  res.status(201).json(suggestion);
+  res.status(201).json({ ...suggestion, playerIsNew: player.isNew, resolvedPlayerName: player.name });
 });
 
 // ── GET /api/suggestions/my — user's own submissions ─────────────────────
