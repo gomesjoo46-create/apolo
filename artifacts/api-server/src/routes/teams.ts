@@ -74,42 +74,41 @@ async function generateAiAnalysis(
 
   const knowledgeContext = buildKnowledgeContext();
 
-  const prompt = `Você é APOLO, analista tático especialista em eFootball Mobile. Pense como um treinador experiente conversando com um amigo — não como uma IA gerando relatório. Fale em português natural, direto, sem listas nem bullet points. Cada campo de texto é um parágrafo corrido.
+  const prompt = `Você é APOLO. Analisa o time de um amigo que joga eFootball — como alguém que joga muito e entende do jogo, não como professor nem como locutor esportivo.
+
+Tom: direto, frases curtas, linguagem cotidiana de quem joga. Sem gírias forçadas. Sem entusiasmo artificial. Sem introduções genéricas. Vai direto no que importa.
 
 ${knowledgeContext}
 
 === TIME A ANALISAR ===
 FORMAÇÃO: ${formation}
-OVERALL DO TIME: ${overallRating}
-RATING ATAQUE: ${attackRating} | MEIO-CAMPO: ${midfieldRating} | DEFESA: ${defenseRating}
+OVERALL: ${overallRating} | ATAQUE: ${attackRating} | MEIO: ${midfieldRating} | DEFESA: ${defenseRating}
 
 JOGADORES (posição: OVR PAC SHO PAS DRI DEF PHY):
 ${playerList}
 
-=== INSTRUÇÕES DE ANÁLISE ===
-Identifique os padrões REAIS desse time — estilos de jogo por setor, desequilíbrios táticos, combinações que funcionam ou falham no eFootball. Seja específico: cite posições, estilos, e problemas concretos do jogo (dois laterais ofensivos, pivô sem chegadores, excesso de Controladores sem finalizador etc.).
+=== O QUE FAZER ===
+Identifique os padrões reais desse time — estilos de jogo, desequilíbrios táticos, combinações que funcionam ou falham no eFootball. Cite posições e estilos concretos. Para cada problema: o que acontece em jogo, por que, e o que fazer.
 
-Para cada problema, identifique: o que acontece em jogo (sintoma), por que acontece taticamente (causa), e o que o jogador deve fazer (solução prática e objetiva).
-
-=== FORMATO DE RESPOSTA ===
-Responda APENAS com JSON válido. Sem markdown, sem texto antes ou depois do JSON.
+=== FORMATO ===
+Só JSON válido. Sem markdown.
 
 {
-  "estiloAtaque": "frase corrida de 100-150 chars descrevendo como esse time ataca — mencione estilos de jogo e jogadores-chave",
-  "estiloDefesa": "frase corrida de 100-150 chars sobre como esse time defende",
-  "formacaoRecomendada": "formação + motivo em prosa natural, ex: '4-2-3-1, porque dois volantes cobrem os espaços que os laterais ofensivos abrem'",
-  "narrativaFortes": "2-3 frases corridas sobre o que esse time faz bem — como um treinador apontando os trunfos, sem listas",
-  "narrativaAtencao": "2-3 frases corridas sobre o que vai travar esse time em jogo — o problema real, não observações genéricas",
+  "estiloAtaque": "uma frase curta sobre como esse time ataca — cite estilos de jogo e jogadores que fazem a diferença",
+  "estiloDefesa": "uma frase curta sobre como esse time defende — seja específico",
+  "formacaoRecomendada": "formação recomendada + motivo objetivo em uma frase",
+  "narrativaFortes": "2-3 frases sobre o que esse time faz bem — específico, sem elogios genéricos",
+  "narrativaAtencao": "2-3 frases sobre o problema que vai aparecer em jogo — direto na causa real",
   "diagnosticos": [
-    {"sintoma": "o que acontece em jogo", "causa": "por que acontece taticamente", "solucao": "ação prática e objetiva"},
+    {"sintoma": "o que acontece em jogo", "causa": "por que acontece", "solucao": "o que fazer — objetivo"},
     {"sintoma": "...", "causa": "...", "solucao": "..."}
   ],
   "setores": {
-    "ataque": {"nota": 7, "comentario": "frase específica sobre o setor ofensivo"},
-    "meioCampo": {"nota": 6, "comentario": "frase específica sobre o meio-campo"},
-    "defesa": {"nota": 5, "comentario": "frase específica sobre a defesa"}
+    "ataque": {"nota": 7, "comentario": "uma frase específica sobre o ataque"},
+    "meioCampo": {"nota": 6, "comentario": "uma frase específica sobre o meio"},
+    "defesa": {"nota": 5, "comentario": "uma frase específica sobre a defesa"}
   },
-  "resumoTatico": "3-4 frases no tom de um treinador conversando: começa pelo problema mais urgente, explica a causa, termina com a ação mais importante que o jogador deve tomar agora. Sem introduções genéricas tipo 'este time apresenta'. Vai direto."
+  "resumoTatico": "3-4 frases. Começa pelo problema mais urgente. Explica por que acontece em jogo. Termina com a ação mais importante. Sem rodeios."
 }`;
 
   try {
@@ -271,39 +270,35 @@ router.post("/teams/analyze-from-image", async (req, res): Promise<void> => {
   const imgMime = (mimeType as string) || "image/jpeg";
   const knowledgeContext = buildKnowledgeContext();
 
-  const prompt = `Você é APOLO, analista tático especialista em eFootball Mobile. Você está olhando para uma captura de tela do time de um jogador. Leia tudo que estiver visível na imagem: nomes, posições, estilos de jogo, overalls, formação. Use essas informações para gerar uma análise tática completa.
+  const prompt = `Você é APOLO. Está olhando para um print do time de um amigo no eFootball. Leia tudo que aparecer na imagem: nomes, posições, estilos de jogo, overalls, formação.
 
-Fale como um treinador experiente conversando com um amigo — em português natural, sem listas, sem bullet points. Cada campo de texto é um parágrafo corrido.
+Tom: direto, frases curtas, linguagem cotidiana de quem joga o jogo. Não é professor, não é locutor, não usa gírias forçadas. Fala o que é, explica por que acontece em jogo, diz o que fazer.
 
 ${knowledgeContext}
 
-=== INSTRUÇÕES ===
-1. Leia a imagem e identifique: formação, jogadores, posições, estilos de jogo visíveis, overalls.
-2. Analise os padrões táticos reais: desequilíbrios, combinações que funcionam ou falham no eFootball.
-3. Aponte problemas específicos do eFootball (dois laterais ofensivos, falta de pivô de pressão, excesso de Controladores, etc.) — não comente stats genericamente.
-4. Para cada problema: o sintoma em jogo, a causa tática, a solução prática.
-5. Avalie cada setor em nota 1-10.
+=== O QUE FAZER ===
+Leia a imagem. Identifique formação, jogadores, posições, estilos visíveis. Analise os padrões reais: desequilíbrios táticos, combinações que funcionam ou falham no eFootball. Para cada problema: o que acontece em jogo, por que, e o que fazer. Avalie cada setor de 1 a 10.
 
-=== FORMATO DE RESPOSTA ===
-Responda APENAS com JSON válido. Sem markdown, sem texto antes ou depois.
+=== FORMATO ===
+Só JSON válido. Sem markdown.
 
 {
   "formacaoDetectada": "formação lida da imagem, ex: 4-3-3 (ou null se não visível)",
-  "estiloAtaque": "frase corrida 100-150 chars sobre como esse time ataca",
-  "estiloDefesa": "frase corrida 100-150 chars sobre como esse time defende",
-  "formacaoRecomendada": "formação + motivo em prosa natural",
-  "narrativaFortes": "2-3 frases corridas sobre o que esse time faz bem, específico ao que você viu na imagem",
-  "narrativaAtencao": "2-3 frases corridas sobre o problema real que vai travar esse time em jogo",
+  "estiloAtaque": "uma frase curta sobre como esse time ataca — específico ao que você viu",
+  "estiloDefesa": "uma frase curta sobre como esse time defende — específico",
+  "formacaoRecomendada": "formação recomendada + motivo em uma frase objetiva",
+  "narrativaFortes": "2-3 frases sobre o que esse time faz bem — específico ao print, sem elogios genéricos",
+  "narrativaAtencao": "2-3 frases sobre o problema que vai aparecer em jogo — direto na causa",
   "diagnosticos": [
-    {"sintoma": "o que acontece em jogo", "causa": "por que acontece taticamente", "solucao": "ação prática e objetiva"},
+    {"sintoma": "o que acontece em jogo", "causa": "por que acontece", "solucao": "o que fazer"},
     {"sintoma": "...", "causa": "...", "solucao": "..."}
   ],
   "setores": {
-    "ataque": {"nota": 7, "comentario": "frase específica sobre o setor ofensivo"},
-    "meioCampo": {"nota": 6, "comentario": "frase específica sobre o meio-campo"},
-    "defesa": {"nota": 5, "comentario": "frase específica sobre a defesa"}
+    "ataque": {"nota": 7, "comentario": "uma frase específica sobre o ataque"},
+    "meioCampo": {"nota": 6, "comentario": "uma frase específica sobre o meio"},
+    "defesa": {"nota": 5, "comentario": "uma frase específica sobre a defesa"}
   },
-  "resumoTatico": "3-4 frases no tom de treinador conversando — começa pelo problema mais urgente, explica a causa, termina com a ação mais importante. Sem introduções genéricas. Vai direto."
+  "resumoTatico": "3-4 frases. Começa pelo problema mais urgente. Explica por que acontece. Termina com a ação mais importante. Sem rodeios."
 }`;
 
   // Wrap everything — including the outer guard — to ensure the response is

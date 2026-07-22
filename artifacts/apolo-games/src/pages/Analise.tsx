@@ -59,90 +59,69 @@ interface AnalysisResult {
 
 interface ExtractedPlayer { name: string; position: string; }
 
-// ── Web Speech API TTS (pt-BR nativo do browser) ─────────────────────────────
+// ── Google Cloud TTS — Neural2 pt-BR via backend ─────────────────────────────
 //
-// Usa window.speechSynthesis — nativo, sem API key, sem backend.
-// Prefere vozes pt-BR quando disponíveis; fallback para qualquer voz pt-*.
-
-function pickVoiceBestEffort(): SpeechSynthesisVoice | null {
-  const voices = window.speechSynthesis.getVoices();
-  // Priority: Google pt-BR (Neural/Natural) > any pt-BR > any pt-* > null
-  return (
-    voices.find(v => v.lang === "pt-BR" && /google/i.test(v.name)) ??
-    voices.find(v => v.lang === "pt-BR") ??
-    voices.find(v => v.lang.startsWith("pt")) ??
-    null
-  );
-}
+// Chama POST /api/tts → retorna base64 MP3 → toca com HTMLAudioElement.
+// Qualidade consistente em qualquer dispositivo (Neural2-C, voz masculina natural).
 
 function useTTS() {
-  const [speaking, setSpeaking] = useState(false);
-  const [noVoiceWarning, setNoVoiceWarning] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const supported = typeof window !== "undefined" && "speechSynthesis" in window;
-  // We track remaining sentences so stop() can abort the chain.
-  const remainingRef = useRef<string[]>([]);
+  const [loading, setLoading]   = useState(false); // buscando áudio no backend
+  const [playing, setPlaying]   = useState(false); // HTMLAudio tocando
+  const [error, setError]       = useState<string | null>(null);
+  const audioRef                = useRef<HTMLAudioElement | null>(null);
 
   const stop = useCallback(() => {
-    remainingRef.current = [];
-    if (supported) window.speechSynthesis.cancel();
-    setSpeaking(false);
-  }, [supported]);
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.src = "";
+      audioRef.current = null;
+    }
+    setLoading(false);
+    setPlaying(false);
+  }, []);
 
-  const speak = useCallback((text: string) => {
-    if (!supported) { setError("Seu browser não suporta leitura em voz."); return; }
+  const speak = useCallback(async (text: string) => {
     stop();
     setError(null);
-    setNoVoiceWarning(false);
+    setLoading(true);
 
-    // Split into sentences to avoid browser cutting off long utterances.
-    // Keep punctuation attached to the preceding sentence.
-    const sentences = text.match(/[^.!?]+[.!?]*/g)?.map(s => s.trim()).filter(Boolean) ?? [text];
+    try {
+      const resp = await fetch(api("/tts"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        // Backend limita em 5000 chars internamente; fatia aqui por segurança
+        body: JSON.stringify({ text: text.slice(0, 4800) }),
+      });
 
-    const doSpeak = () => {
-      const voice = pickVoiceBestEffort();
-      if (!voice) {
-        setNoVoiceWarning(true);
-        // Continue anyway — the browser may still use a default voice
+      if (!resp.ok) {
+        const errBody = await resp.json().catch(() => ({})) as { error?: string };
+        throw new Error(errBody.error ?? `Erro ${resp.status}`);
       }
 
-      remainingRef.current = [...sentences];
+      const { audioContent } = await resp.json() as { audioContent: string };
 
-      const speakNext = () => {
-        const sentence = remainingRef.current.shift();
-        if (!sentence) { setSpeaking(false); return; }
+      const audio = new Audio(`data:audio/mpeg;base64,${audioContent}`);
+      audioRef.current = audio;
 
-        const utt = new SpeechSynthesisUtterance(sentence);
-        if (voice) utt.voice = voice;
-        utt.lang  = "pt-BR";
-        utt.rate  = 0.95;
-        utt.pitch = 1.0;
-
-        utt.onstart = () => setSpeaking(true);
-        utt.onend   = speakNext;
-        utt.onerror = (e) => {
-          if (e.error !== "interrupted") {
-            setError("Erro na leitura em voz.");
-            setSpeaking(false);
-          }
-        };
-
-        window.speechSynthesis.speak(utt);
+      audio.onplaying = () => { setLoading(false); setPlaying(true); };
+      audio.onended   = () => { setPlaying(false); audioRef.current = null; };
+      audio.onerror   = () => {
+        setError("Erro ao reproduzir áudio.");
+        setLoading(false);
+        setPlaying(false);
       };
 
-      speakNext();
-    };
-
-    if (window.speechSynthesis.getVoices().length > 0) {
-      doSpeak();
-    } else {
-      window.speechSynthesis.addEventListener("voiceschanged", doSpeak, { once: true });
+      await audio.play();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erro ao gerar áudio.");
+      setLoading(false);
     }
-  }, [supported, stop]);
+  }, [stop]);
 
-  const active = speaking;
-  const loading = false;
-  return { speak, stop, speaking, loading, active, supported, error, noVoiceWarning };
+  // Aliases para compatibilidade com TTSButton existente
+  const speaking = playing;
+  const active   = loading || playing;
+  return { speak, stop, speaking, loading, active, supported: true, error, noVoiceWarning: false };
 }
 
 // ── Tactical Pitch SVG — zona de atuação APOLO ───────────────────────────────
@@ -882,11 +861,6 @@ export default function Analise() {
                 {tts.error && (
                   <p className="mt-2 text-[11px] text-red-400/80 font-mono">
                     Voz: {tts.error}
-                  </p>
-                )}
-                {tts.noVoiceWarning && !tts.error && (
-                  <p className="mt-2 text-[11px] text-yellow-400/80">
-                    ⚠ Nenhuma voz em português encontrada no seu dispositivo. A leitura pode usar inglês.
                   </p>
                 )}
               </div>
