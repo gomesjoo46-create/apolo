@@ -29,8 +29,11 @@ interface AiAnalysis {
   estiloAtaque:         string;
   estiloDefesa:         string;
   formacaoRecomendada:  string;
-  pontosFortes:         string[];
-  pontosAtencao:        string[];
+  narrativaFortes:      string;       // prose (new)
+  narrativaAtencao:     string;       // prose (new)
+  // legacy compat — may come from old endpoint
+  pontosFortes?:        string[];
+  pontosAtencao?:       string[];
   diagnosticos?:        Diagnostico[];
   setores?: {
     ataque:     SetorAvaliacao;
@@ -51,6 +54,7 @@ interface AnalysisResult {
   recommendations:string[];
   players:        Player[];
   aiAnalysis?:    AiAnalysis | null;
+  formation?:     string | null;    // only present on image-based analysis
 }
 
 interface ExtractedPlayer { name: string; position: string; }
@@ -412,25 +416,28 @@ function PlayerSelector({
 }
 
 // ── Screenshot upload modal ───────────────────────────────────────────────────
+// ── Screenshot upload modal — sends image directly to Gemini for full analysis ─
+// No DB player lookup. Gemini reads everything from the image itself.
 function ScreenshotUploadModal({
   open,
   onClose,
-  onExtracted,
+  onAnalyzed,
 }: {
   open: boolean;
   onClose: () => void;
-  onExtracted: (formation: string | null, players: ExtractedPlayer[]) => void;
+  onAnalyzed: (result: AnalysisResult) => void;
 }) {
   const [dragging, setDragging] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [error, setError]     = useState<string | null>(null);
-  const [extracted, setExtracted] = useState<{ formation: string | null; players: ExtractedPlayer[] } | null>(null);
+  const [loading, setLoading]   = useState(false);
+  const [error, setError]       = useState<string | null>(null);
+  const [ready, setReady]       = useState<AnalysisResult | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  function reset() { setReady(null); setError(null); }
 
   async function processFile(file: File) {
     setLoading(true);
-    setError(null);
-    setExtracted(null);
+    reset();
     try {
       const reader = new FileReader();
       const base64 = await new Promise<string>((resolve, reject) => {
@@ -439,15 +446,19 @@ function ScreenshotUploadModal({
         reader.readAsDataURL(file);
       });
 
-      const resp = await fetch(api("/teams/analyze-screenshot"), {
+      const resp = await fetch(api("/teams/analyze-from-image"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ imageBase64: base64, mimeType: file.type }),
       });
 
-      if (!resp.ok) throw new Error(`Erro ${resp.status}`);
-      const data = await resp.json() as { formation: string | null; extractedPlayers: ExtractedPlayer[] };
-      setExtracted({ formation: data.formation, players: data.extractedPlayers });
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({})) as { error?: string };
+        throw new Error(err.error ?? `Erro ${resp.status}`);
+      }
+
+      const result = await resp.json() as AnalysisResult;
+      setReady(result);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao analisar imagem");
     } finally {
@@ -468,27 +479,27 @@ function ScreenshotUploadModal({
   }
 
   function confirm() {
-    if (!extracted) return;
-    onExtracted(extracted.formation, extracted.players);
+    if (!ready) return;
+    onAnalyzed(ready);
     onClose();
-    setExtracted(null);
+    reset();
   }
 
   return (
-    <Dialog open={open} onOpenChange={v => { if (!v) { onClose(); setExtracted(null); setError(null); } }}>
+    <Dialog open={open} onOpenChange={v => { if (!v) { onClose(); reset(); } }}>
       <DialogContent className="bg-card border-card-border text-foreground max-w-lg">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Camera className="w-5 h-5 text-primary" />
-            Ler Print do Time
+            Análise por Print
           </DialogTitle>
         </DialogHeader>
 
         <p className="text-sm text-muted-foreground -mt-1">
-          Envie uma captura de tela do seu time no eFootball. A IA detecta a formação e os jogadores automaticamente.
+          Envie uma captura de tela do seu time no eFootball. A IA lê a imagem e gera a análise completa — sem precisar cadastrar jogadores.
         </p>
 
-        {!extracted && (
+        {!ready && (
           <div
             className={`relative border-2 border-dashed rounded-xl p-8 text-center transition-colors cursor-pointer
               ${dragging ? "border-primary bg-primary/5" : "border-card-border hover:border-primary/40 hover:bg-card-border/20"}`}
@@ -502,7 +513,7 @@ function ScreenshotUploadModal({
               <div className="flex flex-col items-center gap-3">
                 <Loader2 className="w-10 h-10 animate-spin text-primary" />
                 <p className="text-sm font-medium text-white">Analisando com IA…</p>
-                <p className="text-xs text-muted-foreground">Gemini está lendo seu print</p>
+                <p className="text-xs text-muted-foreground">Gemini está lendo e interpretando seu print</p>
               </div>
             ) : (
               <div className="flex flex-col items-center gap-3">
@@ -513,7 +524,7 @@ function ScreenshotUploadModal({
                   <p className="font-semibold text-white">Arraste o print aqui</p>
                   <p className="text-sm text-muted-foreground mt-1">ou clique para selecionar</p>
                 </div>
-                <p className="text-xs text-muted-foreground">PNG, JPG, WEBP — qualquer tela do eFootball</p>
+                <p className="text-xs text-muted-foreground">PNG, JPG, WEBP — tela do elenco, squad builder ou formação</p>
               </div>
             )}
           </div>
@@ -521,43 +532,37 @@ function ScreenshotUploadModal({
 
         {error && (
           <div className="bg-destructive/10 border border-destructive/30 rounded-lg p-3 text-sm text-red-400">
-            {error}
+            <p className="font-semibold mb-0.5">Erro ao analisar</p>
+            <p>{error}</p>
+            <button className="mt-2 text-xs underline opacity-70" onClick={reset}>Tentar novamente</button>
           </div>
         )}
 
-        {extracted && (
+        {ready && (
           <div className="space-y-4">
             <div className="bg-primary/5 border border-primary/20 rounded-xl p-4 space-y-3">
               <div className="flex items-center gap-2">
-                <div className="w-2 h-2 rounded-full bg-primary animate-pulse" />
-                <p className="text-sm font-bold text-primary">IA detectou:</p>
+                <div className="w-2 h-2 rounded-full bg-primary" />
+                <p className="text-sm font-bold text-primary">Análise pronta!</p>
               </div>
-              {extracted.formation && (
+              {ready.formation && (
                 <div className="flex items-center gap-2">
-                  <Badge className="bg-primary text-primary-foreground font-mono">{extracted.formation}</Badge>
+                  <Badge className="bg-primary text-primary-foreground font-mono">{ready.formation}</Badge>
                   <span className="text-xs text-muted-foreground">formação detectada</span>
                 </div>
               )}
-              <div className="space-y-1 max-h-48 overflow-y-auto">
-                {extracted.players.map((p, i) => (
-                  <div key={i} className="flex items-center gap-2 text-sm">
-                    <span className="text-[10px] font-bold text-primary/70 bg-primary/10 px-1.5 py-0.5 rounded w-12 text-center flex-shrink-0">
-                      {p.position}
-                    </span>
-                    <span className="text-white">{p.name}</span>
-                  </div>
-                ))}
-                {extracted.players.length === 0 && (
-                  <p className="text-sm text-muted-foreground">Nenhum jogador detectado.</p>
-                )}
-              </div>
+              {ready.aiAnalysis?.resumoTatico && (
+                <p className="text-xs text-white/70 leading-relaxed line-clamp-3">
+                  {ready.aiAnalysis.resumoTatico}
+                </p>
+              )}
             </div>
             <div className="flex gap-3">
-              <Button variant="outline" className="flex-1" onClick={() => { setExtracted(null); setError(null); }}>
+              <Button variant="outline" className="flex-1" onClick={() => { reset(); }}>
                 Nova Imagem
               </Button>
-              <Button className="flex-1 font-bold" onClick={confirm} disabled={extracted.players.length === 0 && !extracted.formation}>
-                Usar Este Elenco
+              <Button className="flex-1 font-bold" onClick={confirm}>
+                Ver Análise Completa
               </Button>
             </div>
           </div>
@@ -617,7 +622,6 @@ export default function Analise() {
   const [pickerOpen, setPickerOpen]       = useState(false);
   const [pickerSearch, setPickerSearch]   = useState("");
   const [screenshotOpen, setScreenshotOpen] = useState(false);
-  const [autoLoading, setAutoLoading]     = useState(false);
   const tts = useTTS();
 
   const { data: formations } = useGetFormations({
@@ -625,28 +629,25 @@ export default function Analise() {
   });
 
   const analyzeTeam = useAnalyzeTeam();
-  const analysis = analyzeTeam.data as AnalysisResult | undefined;
+  // Screenshot analysis takes priority over manual analysis
+  const [screenshotAnalysis, setScreenshotAnalysis] = useState<AnalysisResult | null>(null);
+  const analysis: AnalysisResult | undefined = screenshotAnalysis ?? (analyzeTeam.data as AnalysisResult | undefined);
   const aiAnalysis = analysis?.aiAnalysis ?? null;
 
   // ── TTS text assembly ─────────────────────────────────────────────────────
   const ttsText = aiAnalysis
     ? [
         `Relatório APOLO para a formação ${formation || "selecionada"}.`,
-        aiAnalysis.estiloAtaque,
-        `Sobre a defesa: ${aiAnalysis.estiloDefesa}`,
-        `Pontos fortes: ${aiAnalysis.pontosFortes.join(". ")}.`,
-        `Pontos de atenção: ${aiAnalysis.pontosAtencao.join(". ")}.`,
-        aiAnalysis.diagnosticos && aiAnalysis.diagnosticos.length > 0
-          ? `Diagnósticos: ${aiAnalysis.diagnosticos.map(d => `${d.sintoma}. Causa: ${d.causa}. Solução: ${d.solucao}`).join(". ")}`
-          : "",
         aiAnalysis.resumoTatico,
+        aiAnalysis.estiloAtaque,
+        aiAnalysis.narrativaFortes,
+        aiAnalysis.narrativaAtencao,
+        aiAnalysis.diagnosticos && aiAnalysis.diagnosticos.length > 0
+          ? aiAnalysis.diagnosticos.map(d => `${d.sintoma}. ${d.causa}. ${d.solucao}`).join(". ")
+          : "",
       ].filter(Boolean).join(" ")
     : analysis
-    ? [
-        `Relatório APOLO. Overall do time: ${analysis.overallRating}. Química: ${analysis.chemistryScore}.`,
-        analysis.strengths.length > 0 ? `Pontos fortes: ${analysis.strengths.join(". ")}.` : "",
-        analysis.weaknesses.length > 0 ? `Pontos de atenção: ${analysis.weaknesses.join(". ")}.` : "",
-      ].filter(Boolean).join(" ")
+    ? `Relatório APOLO. Overall do time: ${analysis.overallRating}.`
     : "";
 
   // ── Radar chart data ──────────────────────────────────────────────────────
@@ -658,73 +659,20 @@ export default function Analise() {
     { subject: "Geral",      A: analysis.overallRating,  fullMark: 100 },
   ] : [];
 
-  // ── Screenshot extraction handler ─────────────────────────────────────────
-  //
-  // Multi-strategy search: Gemini may return "Vini Jr." or "L. Messi" while the DB
-  // has "Vinícius Júnior" or "Lionel Messi". We try progressively looser queries.
-  async function searchPlayerBestEffort(rawName: string): Promise<Player | null> {
-    const trySearch = async (q: string): Promise<Player[] | null> => {
-      try {
-        const r = await fetch(api(`/players?search=${encodeURIComponent(q.trim())}&limit=5`));
-        if (!r.ok) return null;
-        const d = await r.json() as { players: Player[] };
-        return d.players?.length ? d.players : null;
-      } catch { return null; }
-    };
-
-    // Normalise: strip dots used as initials, remove extra spaces
-    const clean = rawName.replace(/\b([A-Z])\./g, "$1").replace(/\s+/g, " ").trim();
-
-    // Strategy 1: full name (as Gemini returned it)
-    const r1 = await trySearch(rawName);
-    if (r1?.[0]) return r1[0];
-
-    // Strategy 2: cleaned name (dots removed from initials)
-    if (clean !== rawName) {
-      const r2 = await trySearch(clean);
-      if (r2?.[0]) return r2[0];
-    }
-
-    // Strategy 3: tokens of ≥ 4 chars, from last to first (surname usually identifies player)
-    const tokens = clean.split(/\s+/).filter(t => t.length >= 4);
-    for (const token of [...tokens].reverse()) {
-      const r3 = await trySearch(token);
-      if (r3) {
-        // Among results prefer the one whose name contains most tokens from the original name
-        const scored = r3.map(p => ({
-          p,
-          score: tokens.filter(t => p.name.toLowerCase().includes(t.toLowerCase())).length,
-        }));
-        const best = scored.sort((a, b) => b.score - a.score)[0];
-        if (best && best.score > 0) return best.p;
-      }
-    }
-
-    return null;
-  }
-
-  async function handleExtracted(detectedFormation: string | null, extractedPlayers: ExtractedPlayer[]) {
-    if (detectedFormation) setFormation(detectedFormation);
-
-    // Filter out entries where Gemini returned null/empty name
-    const validPlayers = extractedPlayers.filter(ep => ep.name && ep.name.trim().length > 1);
-    if (validPlayers.length === 0) return;
-    setAutoLoading(true);
-
-    const added: Player[] = [...selectedPlayers];
-    for (const ep of validPlayers.slice(0, 11 - selectedPlayers.length)) {
-      const match = await searchPlayerBestEffort(ep.name.trim());
-      if (match && !added.find(p => p.id === match.id)) {
-        added.push(match);
-      }
-    }
-    setSelectedPlayers(added);
-    setAutoLoading(false);
+  // ── Screenshot analysis handler ───────────────────────────────────────────
+  // Called when the screenshot modal returns a full AnalysisResult from Gemini.
+  // No DB lookup — AI reads everything from the image.
+  function handleImageAnalyzed(result: AnalysisResult) {
+    setScreenshotAnalysis(result);
+    // Auto-apply detected formation to the formation selector
+    if (result.formation) setFormation(result.formation);
+    tts.stop();
   }
 
   function handleAnalyze() {
     if (selectedPlayers.length === 0 || !formation) return;
     tts.stop();
+    setScreenshotAnalysis(null); // clear screenshot result so manual analysis shows
     analyzeTeam.mutate({
       data: {
         playerIds: selectedPlayers.map(p => p.id),
@@ -791,12 +739,7 @@ export default function Analise() {
               </div>
             </div>
 
-            {autoLoading ? (
-              <div className="py-12 flex flex-col items-center gap-3 text-center">
-                <Loader2 className="w-8 h-8 animate-spin text-primary" />
-                <p className="text-sm text-muted-foreground">Buscando jogadores detectados…</p>
-              </div>
-            ) : selectedPlayers.length > 0 ? (
+            {selectedPlayers.length > 0 ? (
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                 {selectedPlayers.map(player => (
                   <div key={player.id} className="relative group">
@@ -977,35 +920,47 @@ export default function Analise() {
                       {aiAnalysis.formacaoRecomendada}
                     </AnalysisSection>
 
-                    <AnalysisSection
-                      icon={<Star className="w-full h-full" />}
-                      title="Pontos Fortes"
-                      accentColor="#22c55e"
-                    >
-                      <ul className="space-y-1.5">
-                        {aiAnalysis.pontosFortes.map((item, i) => (
-                          <li key={i} className="flex items-start gap-2">
-                            <ChevronRight className="w-3.5 h-3.5 text-green-500 flex-shrink-0 mt-0.5" />
-                            <span>{item}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </AnalysisSection>
+                    {/* Prose strengths */}
+                    {(aiAnalysis.narrativaFortes || (aiAnalysis.pontosFortes?.length ?? 0) > 0) && (
+                      <AnalysisSection
+                        icon={<Star className="w-full h-full" />}
+                        title="O que esse time faz bem"
+                        accentColor="#22c55e"
+                      >
+                        {aiAnalysis.narrativaFortes
+                          ? <p className="leading-relaxed">{aiAnalysis.narrativaFortes}</p>
+                          : <ul className="space-y-1.5">
+                              {aiAnalysis.pontosFortes?.map((item, i) => (
+                                <li key={i} className="flex items-start gap-2">
+                                  <ChevronRight className="w-3.5 h-3.5 text-green-500 flex-shrink-0 mt-0.5" />
+                                  <span>{item}</span>
+                                </li>
+                              ))}
+                            </ul>
+                        }
+                      </AnalysisSection>
+                    )}
 
-                    <AnalysisSection
-                      icon={<AlertTriangle className="w-full h-full" />}
-                      title="Pontos de Atenção"
-                      accentColor="#f59e0b"
-                    >
-                      <ul className="space-y-1.5">
-                        {aiAnalysis.pontosAtencao.map((item, i) => (
-                          <li key={i} className="flex items-start gap-2">
-                            <ChevronRight className="w-3.5 h-3.5 text-amber-500 flex-shrink-0 mt-0.5" />
-                            <span>{item}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </AnalysisSection>
+                    {/* Prose concerns */}
+                    {(aiAnalysis.narrativaAtencao || (aiAnalysis.pontosAtencao?.length ?? 0) > 0) && (
+                      <AnalysisSection
+                        icon={<AlertTriangle className="w-full h-full" />}
+                        title="O que vai travar esse time"
+                        accentColor="#f59e0b"
+                      >
+                        {aiAnalysis.narrativaAtencao
+                          ? <p className="leading-relaxed">{aiAnalysis.narrativaAtencao}</p>
+                          : <ul className="space-y-1.5">
+                              {aiAnalysis.pontosAtencao?.map((item, i) => (
+                                <li key={i} className="flex items-start gap-2">
+                                  <ChevronRight className="w-3.5 h-3.5 text-amber-500 flex-shrink-0 mt-0.5" />
+                                  <span>{item}</span>
+                                </li>
+                              ))}
+                            </ul>
+                        }
+                      </AnalysisSection>
+                    )}
 
                     {/* Diagnostics — cause → effect → solution */}
                     {aiAnalysis.diagnosticos && aiAnalysis.diagnosticos.length > 0 && (
@@ -1096,7 +1051,7 @@ export default function Analise() {
       <ScreenshotUploadModal
         open={screenshotOpen}
         onClose={() => setScreenshotOpen(false)}
-        onExtracted={handleExtracted}
+        onAnalyzed={handleImageAnalyzed}
       />
     </div>
   );

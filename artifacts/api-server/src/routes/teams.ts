@@ -44,18 +44,18 @@ interface Diagnostico {
 }
 
 interface AiAnalysis {
-  estiloAtaque:        string;        // ~150 chars
-  estiloDefesa:        string;        // ~150 chars
-  formacaoRecomendada: string;        // formação + motivo (~120 chars)
-  pontosFortes:        string[];      // 3-4 itens específicos
-  pontosAtencao:       string[];      // 3-4 diagnósticos concretos
-  diagnosticos:        Diagnostico[]; // causa → efeito → solução
+  estiloAtaque:        string;        // prose, ~150 chars
+  estiloDefesa:        string;        // prose, ~150 chars
+  formacaoRecomendada: string;        // formação + motivo em prosa
+  narrativaFortes:     string;        // 2-3 frases corridas sobre pontos fortes
+  narrativaAtencao:    string;        // 2-3 frases corridas sobre o que preocupa
+  diagnosticos:        Diagnostico[]; // causa → efeito → solução (estruturado)
   setores: {
     ataque:     SetorAvaliacao;
     meioCampo:  SetorAvaliacao;
     defesa:     SetorAvaliacao;
   };
-  resumoTatico: string; // 3-4 frases, tom de treinador humano
+  resumoTatico: string; // 3-4 frases conversacionais, tom de treinador humano
 }
 
 async function generateAiAnalysis(
@@ -74,7 +74,7 @@ async function generateAiAnalysis(
 
   const knowledgeContext = buildKnowledgeContext();
 
-  const prompt = `Você é APOLO, um analista tático especialista em eFootball Mobile. Pense como um técnico experiente que conhece profundamente o funcionamento do jogo — não como uma IA genérica. Sua análise deve soar como um treinador humano conversando com o jogador: identifica o problema real, explica a causa, e dá uma ação concreta.
+  const prompt = `Você é APOLO, analista tático especialista em eFootball Mobile. Pense como um treinador experiente conversando com um amigo — não como uma IA gerando relatório. Fale em português natural, direto, sem listas nem bullet points. Cada campo de texto é um parágrafo corrido.
 
 ${knowledgeContext}
 
@@ -86,36 +86,31 @@ RATING ATAQUE: ${attackRating} | MEIO-CAMPO: ${midfieldRating} | DEFESA: ${defen
 JOGADORES (posição: OVR PAC SHO PAS DRI DEF PHY):
 ${playerList}
 
-=== O QUE ANALISAR ===
-1. Identifique os padrões táticos reais desse time: tipos de estilos de jogo, distribuição de perfis por setor.
-2. Aponte problemas ESPECÍFICOS do eFootball (dois laterais ofensivos, pivô sem chegadores, falta de Ala Produtiva, etc.) — não comente stats genericamente.
-3. Para cada problema encontrado, explique: qual é o sintoma em jogo, qual é a causa tática, e qual é a solução prática.
-4. Avalie cada setor (ataque/meio/defesa) numa escala de 1 a 10 e escreva um comentário específico sobre aquele setor.
-5. O "resumoTatico" deve ter 3-4 frases no tom de um técnico humano: parte do diagnóstico mais urgente, explica a causa, e termina com a ação prioritária.
+=== INSTRUÇÕES DE ANÁLISE ===
+Identifique os padrões REAIS desse time — estilos de jogo por setor, desequilíbrios táticos, combinações que funcionam ou falham no eFootball. Seja específico: cite posições, estilos, e problemas concretos do jogo (dois laterais ofensivos, pivô sem chegadores, excesso de Controladores sem finalizador etc.).
+
+Para cada problema, identifique: o que acontece em jogo (sintoma), por que acontece taticamente (causa), e o que o jogador deve fazer (solução prática e objetiva).
 
 === FORMATO DE RESPOSTA ===
-Responda APENAS com JSON válido. Sem markdown, sem texto antes ou depois.
+Responda APENAS com JSON válido. Sem markdown, sem texto antes ou depois do JSON.
 
-Estrutura exata:
 {
-  "estiloAtaque": "como esse time ataca — 120-150 chars, específico, mencione os jogadores-chave ou estilos identificados",
-  "estiloDefesa": "como esse time defende — 120-150 chars, específico",
-  "formacaoRecomendada": "ex: 4-2-1-3 — porque equilibra os laterais ofensivos com dois volantes de cobertura",
-  "pontosFortes": ["ponto forte específico com nome/posição se relevante", "ponto forte 2", "ponto forte 3"],
-  "pontosAtencao": ["problema concreto do eFootball com contexto", "problema 2", "problema 3"],
+  "estiloAtaque": "frase corrida de 100-150 chars descrevendo como esse time ataca — mencione estilos de jogo e jogadores-chave",
+  "estiloDefesa": "frase corrida de 100-150 chars sobre como esse time defende",
+  "formacaoRecomendada": "formação + motivo em prosa natural, ex: '4-2-3-1, porque dois volantes cobrem os espaços que os laterais ofensivos abrem'",
+  "narrativaFortes": "2-3 frases corridas sobre o que esse time faz bem — como um treinador apontando os trunfos, sem listas",
+  "narrativaAtencao": "2-3 frases corridas sobre o que vai travar esse time em jogo — o problema real, não observações genéricas",
   "diagnosticos": [
-    {"sintoma": "o que acontece em jogo", "causa": "por que acontece taticamente", "solucao": "ação prática e específica"},
+    {"sintoma": "o que acontece em jogo", "causa": "por que acontece taticamente", "solucao": "ação prática e objetiva"},
     {"sintoma": "...", "causa": "...", "solucao": "..."}
   ],
   "setores": {
-    "ataque": {"nota": 7, "comentario": "comentário específico sobre o setor ofensivo desse time"},
-    "meioCampo": {"nota": 6, "comentario": "comentário específico sobre o meio-campo"},
-    "defesa": {"nota": 5, "comentario": "comentário específico sobre a defesa"}
+    "ataque": {"nota": 7, "comentario": "frase específica sobre o setor ofensivo"},
+    "meioCampo": {"nota": 6, "comentario": "frase específica sobre o meio-campo"},
+    "defesa": {"nota": 5, "comentario": "frase específica sobre a defesa"}
   },
-  "resumoTatico": "3-4 frases no tom de treinador humano. Vai direto ao problema principal. Explica a causa. Termina com a ação mais importante que o jogador deve tomar agora."
-}
-
-Preencha com os valores reais desse time. Seja específico — mencione posições, estilos de jogo identificados, e padrões do eFootball.`;
+  "resumoTatico": "3-4 frases no tom de um treinador conversando: começa pelo problema mais urgente, explica a causa, termina com a ação mais importante que o jogador deve tomar agora. Sem introduções genéricas tipo 'este time apresenta'. Vai direto."
+}`;
 
   try {
     const response = await ai.models.generateContent({
@@ -138,8 +133,9 @@ Preencha com os valores reais desse time. Seja específico — mencione posiçõ
     const parsed = JSON.parse(cleaned) as AiAnalysis;
 
     // Validate required shape
-    if (!parsed.estiloAtaque || !Array.isArray(parsed.pontosFortes)) return null;
-    if (!Array.isArray(parsed.pontosAtencao)) parsed.pontosAtencao = [];
+    if (!parsed.estiloAtaque) return null;
+    if (!parsed.narrativaFortes) parsed.narrativaFortes = "";
+    if (!parsed.narrativaAtencao) parsed.narrativaAtencao = "";
     if (!Array.isArray(parsed.diagnosticos)) parsed.diagnosticos = [];
     if (!parsed.setores) {
       parsed.setores = {
@@ -256,6 +252,136 @@ router.post("/teams/analysis", async (req, res): Promise<void> => {
     // Extended AI section (not in Zod schema but safe to send)
     aiAnalysis,
   });
+});
+
+// ── POST /api/teams/analyze-from-image ───────────────────────────────────────
+// Sends a screenshot directly to Gemini and returns a full tactical AiAnalysis.
+// No DB player lookup needed — the AI reads everything from the image itself.
+router.post("/teams/analyze-from-image", async (req, res): Promise<void> => {
+  const { imageBase64, mimeType } = req.body as {
+    imageBase64?: string;
+    mimeType?: string;
+  };
+
+  if (!imageBase64 || typeof imageBase64 !== "string") {
+    res.status(400).json({ error: "imageBase64 is required" });
+    return;
+  }
+
+  const imgMime = (mimeType as string) || "image/jpeg";
+  const knowledgeContext = buildKnowledgeContext();
+
+  const prompt = `Você é APOLO, analista tático especialista em eFootball Mobile. Você está olhando para uma captura de tela do time de um jogador. Leia tudo que estiver visível na imagem: nomes, posições, estilos de jogo, overalls, formação. Use essas informações para gerar uma análise tática completa.
+
+Fale como um treinador experiente conversando com um amigo — em português natural, sem listas, sem bullet points. Cada campo de texto é um parágrafo corrido.
+
+${knowledgeContext}
+
+=== INSTRUÇÕES ===
+1. Leia a imagem e identifique: formação, jogadores, posições, estilos de jogo visíveis, overalls.
+2. Analise os padrões táticos reais: desequilíbrios, combinações que funcionam ou falham no eFootball.
+3. Aponte problemas específicos do eFootball (dois laterais ofensivos, falta de pivô de pressão, excesso de Controladores, etc.) — não comente stats genericamente.
+4. Para cada problema: o sintoma em jogo, a causa tática, a solução prática.
+5. Avalie cada setor em nota 1-10.
+
+=== FORMATO DE RESPOSTA ===
+Responda APENAS com JSON válido. Sem markdown, sem texto antes ou depois.
+
+{
+  "formacaoDetectada": "formação lida da imagem, ex: 4-3-3 (ou null se não visível)",
+  "estiloAtaque": "frase corrida 100-150 chars sobre como esse time ataca",
+  "estiloDefesa": "frase corrida 100-150 chars sobre como esse time defende",
+  "formacaoRecomendada": "formação + motivo em prosa natural",
+  "narrativaFortes": "2-3 frases corridas sobre o que esse time faz bem, específico ao que você viu na imagem",
+  "narrativaAtencao": "2-3 frases corridas sobre o problema real que vai travar esse time em jogo",
+  "diagnosticos": [
+    {"sintoma": "o que acontece em jogo", "causa": "por que acontece taticamente", "solucao": "ação prática e objetiva"},
+    {"sintoma": "...", "causa": "...", "solucao": "..."}
+  ],
+  "setores": {
+    "ataque": {"nota": 7, "comentario": "frase específica sobre o setor ofensivo"},
+    "meioCampo": {"nota": 6, "comentario": "frase específica sobre o meio-campo"},
+    "defesa": {"nota": 5, "comentario": "frase específica sobre a defesa"}
+  },
+  "resumoTatico": "3-4 frases no tom de treinador conversando — começa pelo problema mais urgente, explica a causa, termina com a ação mais importante. Sem introduções genéricas. Vai direto."
+}`;
+
+  try {
+    const response = await ai.models.generateContent({
+      model: "gemini-2.5-flash",
+      contents: [{
+        role: "user",
+        parts: [
+          { inlineData: { mimeType: imgMime, data: imageBase64 } },
+          { text: prompt },
+        ],
+      }],
+      config: { maxOutputTokens: 8192 },
+    });
+
+    const raw = response.text ?? "";
+    console.log("[analyze-from-image] raw (first 600):", raw.slice(0, 600));
+
+    const firstBrace = raw.indexOf("{");
+    const lastBrace  = raw.lastIndexOf("}");
+    if (firstBrace === -1 || lastBrace === -1 || lastBrace <= firstBrace) {
+      console.error("[analyze-from-image] no JSON found. raw:", raw.slice(0, 400));
+      res.status(422).json({ error: "Could not parse AI response — no JSON object found" });
+      return;
+    }
+
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(raw.slice(firstBrace, lastBrace + 1)) as Record<string, unknown>;
+    } catch (parseErr) {
+      console.error("[analyze-from-image] JSON.parse failed:", parseErr);
+      res.status(422).json({ error: "Could not parse AI response" });
+      return;
+    }
+
+    // Build AiAnalysis from parsed response
+    const setoresRaw = (parsed.setores ?? {}) as Record<string, { nota?: number; comentario?: string }>;
+    const ataqueNota    = Number(setoresRaw.ataque?.nota    ?? 6);
+    const meioNota      = Number(setoresRaw.meioCampo?.nota ?? 6);
+    const defesaNota    = Number(setoresRaw.defesa?.nota    ?? 6);
+    const overallNota   = (ataqueNota + meioNota + defesaNota) / 3;
+
+    // Scale 1-10 → 60-100 (eFootball-style ratings)
+    const scale = (n: number) => Math.round(60 + (n - 1) * (40 / 9));
+
+    const aiAnalysis: AiAnalysis = {
+      estiloAtaque:        String(parsed.estiloAtaque        ?? ""),
+      estiloDefesa:        String(parsed.estiloDefesa        ?? ""),
+      formacaoRecomendada: String(parsed.formacaoRecomendada ?? ""),
+      narrativaFortes:     String(parsed.narrativaFortes     ?? ""),
+      narrativaAtencao:    String(parsed.narrativaAtencao    ?? ""),
+      diagnosticos: Array.isArray(parsed.diagnosticos) ? parsed.diagnosticos as AiAnalysis["diagnosticos"] : [],
+      setores: {
+        ataque:    { nota: ataqueNota, comentario: String(setoresRaw.ataque?.comentario    ?? "") },
+        meioCampo: { nota: meioNota,   comentario: String(setoresRaw.meioCampo?.comentario ?? "") },
+        defesa:    { nota: defesaNota, comentario: String(setoresRaw.defesa?.comentario    ?? "") },
+      },
+      resumoTatico: String(parsed.resumoTatico ?? ""),
+    };
+
+    res.json({
+      overallRating:  scale(overallNota),
+      attackRating:   scale(ataqueNota),
+      midfieldRating: scale(meioNota),
+      defenseRating:  scale(defesaNota),
+      chemistryScore: scale(overallNota),
+      strengths:      [],
+      weaknesses:     [],
+      recommendations: [],
+      players:        [],
+      formation:      typeof parsed.formacaoDetectada === "string" ? parsed.formacaoDetectada : null,
+      aiAnalysis,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Unknown error";
+    console.error("[analyze-from-image] error:", msg);
+    res.status(500).json({ error: `Image analysis failed: ${msg}` });
+  }
 });
 
 // ── POST /api/teams/analyze-screenshot ────────────────────────────────────────
