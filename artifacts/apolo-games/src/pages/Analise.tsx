@@ -141,6 +141,225 @@ function useTTS() {
   return { speak, stop, speaking, loading, active, supported, error, noVoiceWarning };
 }
 
+// ── Tactical Pitch SVG — zona de atuação APOLO ───────────────────────────────
+//  Orientação: ataque no topo, defesa na base (como o jogo mostra)
+//  Cada terço recebe uma cor por nota (1-10): verde ≥7, amarelo ≥5, vermelho <5
+function TacticalPitch({
+  ataque, meioCampo, defesa,
+}: {
+  ataque:    { nota: number; comentario: string };
+  meioCampo: { nota: number; comentario: string };
+  defesa:    { nota: number; comentario: string };
+}) {
+  const zoneColor = (nota: number, alpha: number) => {
+    const n = Math.max(1, Math.min(10, nota));
+    if (n >= 7) return `rgba(34,197,94,${alpha})`;
+    if (n >= 5) return `rgba(245,158,11,${alpha})`;
+    return `rgba(239,68,68,${alpha})`;
+  };
+  const textColor = (nota: number) => {
+    if (nota >= 7) return "#4ade80";
+    if (nota >= 5) return "#fbbf24";
+    return "#f87171";
+  };
+  const label = (nota: number) => {
+    if (nota >= 9) return "DOMINANTE";
+    if (nota >= 7) return "FORTE";
+    if (nota >= 5) return "MÉDIO";
+    if (nota >= 3) return "FRACO";
+    return "CRÍTICO";
+  };
+
+  // SVG viewport
+  const W = 280; const H = 390;
+  // Pitch rect (inset for padding)
+  const px = 20; const py = 18;
+  const pw = W - px * 2; const ph = H - py * 2;
+  // Zone heights (thirds)
+  const zh = ph / 3;
+  // Penalty area width/height
+  const paW = pw * 0.54; const paH = zh * 0.52;
+  const paX = px + (pw - paW) / 2;
+  // Goal area
+  const gaW = pw * 0.28; const gaH = zh * 0.22;
+  const gaX = px + (pw - gaW) / 2;
+  // Center circle radius
+  const cr = ph * 0.08;
+
+  const zones = [
+    { key: "ataque",    setor: ataque,    y: py },
+    { key: "meioCampo", setor: meioCampo, y: py + zh },
+    { key: "defesa",    setor: defesa,    y: py + zh * 2 },
+  ] as const;
+
+  return (
+    <div className="rounded-2xl overflow-hidden border border-white/10 bg-[#0a1a10] shadow-lg">
+      {/* Header */}
+      <div className="flex items-center justify-between px-4 pt-3 pb-1">
+        <p className="text-[9px] font-black text-white/40 uppercase tracking-[0.2em]">
+          Campo Tático · APOLO
+        </p>
+        <p className="text-[9px] text-white/30 font-mono">ZONA DE ATUAÇÃO</p>
+      </div>
+
+      {/* SVG pitch */}
+      <div className="flex justify-center pb-1">
+        <svg viewBox={`0 0 ${W} ${H}`} width="100%" style={{ maxWidth: 280, display: "block" }}>
+          <defs>
+            {/* Subtle grass texture gradient */}
+            <linearGradient id="grassBg" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#0d2016" />
+              <stop offset="50%" stopColor="#0a1a10" />
+              <stop offset="100%" stopColor="#0d2016" />
+            </linearGradient>
+            {/* Zone fill gradients */}
+            {zones.map(({ key, setor }) => (
+              <linearGradient key={key} id={`zone-${key}`} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor={zoneColor(setor.nota, 0.38)} />
+                <stop offset="100%" stopColor={zoneColor(setor.nota, 0.10)} />
+              </linearGradient>
+            ))}
+            <radialGradient id="spotGlow" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stopColor="rgba(255,255,255,0.12)" />
+              <stop offset="100%" stopColor="rgba(255,255,255,0)" />
+            </radialGradient>
+          </defs>
+
+          {/* Pitch background */}
+          <rect x={px} y={py} width={pw} height={ph} fill="url(#grassBg)" rx={6} />
+
+          {/* ── Zone fills ─────────────────────────────────── */}
+          {zones.map(({ key, setor, y }) => (
+            <rect key={key} x={px} y={y} width={pw} height={zh}
+              fill={`url(#zone-${key})`} opacity={0.9}
+              rx={key === "ataque" ? "6 6 0 0" : key === "defesa" ? "0 0 6 6" : "0"}
+            />
+          ))}
+
+          {/* ── Pitch markings ─────────────────────────────── */}
+          {/* Outer boundary */}
+          <rect x={px} y={py} width={pw} height={ph}
+            fill="none" stroke="rgba(255,255,255,0.18)" strokeWidth={1.5} rx={6} />
+
+          {/* Halfway line */}
+          <line x1={px} y1={py + zh} x2={px + pw} y2={py + zh}
+            stroke="rgba(255,255,255,0.22)" strokeWidth={1.2} />
+          <line x1={px} y1={py + zh * 2} x2={px + pw} y2={py + zh * 2}
+            stroke="rgba(255,255,255,0.22)" strokeWidth={1.2} />
+
+          {/* Center circle */}
+          <circle cx={W / 2} cy={py + zh * 1.5} r={cr}
+            fill="none" stroke="rgba(255,255,255,0.18)" strokeWidth={1.2} />
+          {/* Center spot */}
+          <circle cx={W / 2} cy={py + zh * 1.5} r={2.5}
+            fill="rgba(255,255,255,0.3)" />
+          {/* Kick-off spot glow */}
+          <circle cx={W / 2} cy={py + zh * 1.5} r={cr * 1.4}
+            fill="url(#spotGlow)" />
+
+          {/* Top penalty area */}
+          <rect x={paX} y={py} width={paW} height={paH}
+            fill="none" stroke="rgba(255,255,255,0.18)" strokeWidth={1.2} />
+          {/* Top goal area */}
+          <rect x={gaX} y={py} width={gaW} height={gaH}
+            fill="none" stroke="rgba(255,255,255,0.14)" strokeWidth={1} />
+          {/* Top penalty spot */}
+          <circle cx={W / 2} cy={py + paH * 0.62} r={2}
+            fill="rgba(255,255,255,0.25)" />
+          {/* Top penalty arc */}
+          <path d={`M ${W / 2 - cr * 0.85} ${py + paH} A ${cr} ${cr} 0 0 1 ${W / 2 + cr * 0.85} ${py + paH}`}
+            fill="none" stroke="rgba(255,255,255,0.14)" strokeWidth={1} />
+
+          {/* Bottom penalty area */}
+          <rect x={paX} y={py + ph - paH} width={paW} height={paH}
+            fill="none" stroke="rgba(255,255,255,0.18)" strokeWidth={1.2} />
+          {/* Bottom goal area */}
+          <rect x={gaX} y={py + ph - gaH} width={gaW} height={gaH}
+            fill="none" stroke="rgba(255,255,255,0.14)" strokeWidth={1} />
+          {/* Bottom penalty spot */}
+          <circle cx={W / 2} cy={py + ph - paH * 0.62} r={2}
+            fill="rgba(255,255,255,0.25)" />
+          {/* Bottom penalty arc */}
+          <path d={`M ${W / 2 - cr * 0.85} ${py + ph - paH} A ${cr} ${cr} 0 0 0 ${W / 2 + cr * 0.85} ${py + ph - paH}`}
+            fill="none" stroke="rgba(255,255,255,0.14)" strokeWidth={1} />
+
+          {/* Top goal */}
+          <rect x={W / 2 - pw * 0.12} y={py - 8} width={pw * 0.24} height={9}
+            fill="rgba(255,255,255,0.06)" stroke="rgba(255,255,255,0.22)" strokeWidth={1.2} rx={1} />
+          {/* Bottom goal */}
+          <rect x={W / 2 - pw * 0.12} y={py + ph - 1} width={pw * 0.24} height={9}
+            fill="rgba(255,255,255,0.06)" stroke="rgba(255,255,255,0.22)" strokeWidth={1.2} rx={1} />
+
+          {/* Corner arcs */}
+          {[
+            [px, py,    "0 0 1 0 4"], [px + pw, py,    "0 0 1 1 4"],
+            [px, py + ph, "0 0 0 0 4"], [px + pw, py + ph, "0 0 0 1 4"],
+          ].map(([cx, cy, arcD], i) => {
+            const [,, sw, large, r] = (arcD as string).split(" ").map(Number);
+            const cornerArcs = [
+              `M ${px + 6} ${py} A 6 6 0 0 0 ${px} ${py + 6}`,
+              `M ${px + pw - 6} ${py} A 6 6 0 0 1 ${px + pw} ${py + 6}`,
+              `M ${px} ${py + ph - 6} A 6 6 0 0 0 ${px + 6} ${py + ph}`,
+              `M ${px + pw - 6} ${py + ph} A 6 6 0 0 1 ${px + pw} ${py + ph - 6}`,
+            ];
+            return <path key={i} d={cornerArcs[i]} fill="none" stroke="rgba(255,255,255,0.16)" strokeWidth={1} />;
+          })}
+
+          {/* ── Zone labels ────────────────────────────────── */}
+          {zones.map(({ key, setor, y }) => {
+            const nota = Math.max(1, Math.min(10, setor.nota));
+            const midY = y + zh / 2;
+            const zoneName = key === "ataque" ? "ATAQUE" : key === "meioCampo" ? "MEIO" : "DEFESA";
+            const lbl = label(nota);
+            return (
+              <g key={key}>
+                {/* Zone name — left */}
+                <text x={px + 8} y={midY - 9} fill="rgba(255,255,255,0.45)"
+                  fontSize={8} fontWeight={700} letterSpacing={1.5}
+                  fontFamily="system-ui, sans-serif">{zoneName}</text>
+                {/* Strength label */}
+                <text x={px + 8} y={midY + 3} fill={textColor(nota)}
+                  fontSize={10} fontWeight={800} letterSpacing={0.5}
+                  fontFamily="system-ui, sans-serif">{lbl}</text>
+                {/* Score — right */}
+                <text x={px + pw - 8} y={midY + 4} textAnchor="end"
+                  fill={textColor(nota)} fontSize={20} fontWeight={900}
+                  fontFamily="system-ui, monospace">{nota}</text>
+                <text x={px + pw - 8} y={midY + 13} textAnchor="end"
+                  fill="rgba(255,255,255,0.28)" fontSize={7} fontWeight={600}
+                  fontFamily="system-ui, sans-serif">/10</text>
+                {/* Thin separator glow */}
+                {key !== "defesa" && (
+                  <line x1={px + 2} y1={y + zh} x2={px + pw - 2} y2={y + zh}
+                    stroke={zoneColor(setor.nota, 0.5)} strokeWidth={0.8} />
+                )}
+              </g>
+            );
+          })}
+        </svg>
+      </div>
+
+      {/* Sector comentários */}
+      <div className="px-4 pb-4 space-y-2">
+        {zones.map(({ key, setor }) => {
+          const nota = Math.max(1, Math.min(10, setor.nota));
+          const name = key === "ataque" ? "Ataque" : key === "meioCampo" ? "Meio-Campo" : "Defesa";
+          return setor.comentario ? (
+            <div key={key} className="flex items-start gap-2.5">
+              <div className="w-1.5 h-1.5 rounded-full flex-shrink-0 mt-1.5"
+                style={{ backgroundColor: zoneColor(nota, 1) }} />
+              <p className="text-[10px] text-white/55 leading-relaxed">
+                <span className="text-white/75 font-semibold">{name}: </span>
+                {setor.comentario}
+              </p>
+            </div>
+          ) : null;
+        })}
+      </div>
+    </div>
+  );
+}
+
 // ── Player picker dialog ──────────────────────────────────────────────────────
 function PlayerSelector({
   onSelect, excludeIds, initialSearch = "",
@@ -675,49 +894,13 @@ export default function Analise() {
                 {aiAnalysis ? (
                   <div className="space-y-3">
 
-                    {/* Visual field — sector ratings */}
+                    {/* ── SVG Pitch heatmap ─────────────────────────────── */}
                     {aiAnalysis.setores && (
-                      <div className="rounded-xl overflow-hidden border border-card-border bg-background">
-                        <p className="text-[9px] font-bold text-muted-foreground uppercase tracking-widest text-center pt-2 pb-1">Campo Tático</p>
-                        {/* Simplified pitch: 3 rows = ataque / meioCampo / defesa */}
-                        {(["ataque", "meioCampo", "defesa"] as const).map((setor) => {
-                          const cfg = {
-                            ataque:    { label: "Ataque",     color: "#ef4444", icon: "⚔" },
-                            meioCampo: { label: "Meio-Campo", color: "#f59e0b", icon: "◆" },
-                            defesa:    { label: "Defesa",     color: "#3b82f6", icon: "🛡" },
-                          }[setor];
-                          const s = aiAnalysis.setores![setor];
-                          const nota = Math.max(1, Math.min(10, s.nota));
-                          const pct = nota * 10;
-                          const barColor = nota >= 7 ? "#22c55e" : nota >= 5 ? "#f59e0b" : "#ef4444";
-                          return (
-                            <div key={setor}
-                              className="border-b border-card-border last:border-b-0 px-3 py-2.5 hover:bg-white/[0.02] transition-colors">
-                              <div className="flex items-center gap-3">
-                                <span className="text-sm flex-shrink-0 w-5 text-center">{cfg.icon}</span>
-                                <div className="flex-1 min-w-0">
-                                  <div className="flex items-center justify-between mb-1">
-                                    <span className="text-[10px] font-bold uppercase tracking-wider" style={{ color: cfg.color }}>
-                                      {cfg.label}
-                                    </span>
-                                    <span className="text-sm font-black font-mono" style={{ color: barColor }}>
-                                      {nota}/10
-                                    </span>
-                                  </div>
-                                  {/* Bar */}
-                                  <div className="h-1 rounded-full bg-white/5 overflow-hidden">
-                                    <div className="h-full rounded-full transition-all duration-700"
-                                      style={{ width: `${pct}%`, backgroundColor: barColor }} />
-                                  </div>
-                                  {s.comentario && (
-                                    <p className="text-[10px] text-muted-foreground mt-1 leading-relaxed">{s.comentario}</p>
-                                  )}
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
+                      <TacticalPitch
+                        ataque={aiAnalysis.setores.ataque}
+                        meioCampo={aiAnalysis.setores.meioCampo}
+                        defesa={aiAnalysis.setores.defesa}
+                      />
                     )}
 
                     {/* Coach summary — full paragraph */}
