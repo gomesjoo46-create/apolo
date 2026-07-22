@@ -1,0 +1,13 @@
+1. Carta aprovada não aparece (crítico):
+Uma sugestão de carta foi aprovada no painel de admin (jogador: Patrick Vieira), mas não aparece em nenhuma tela pública (Jogadores, Catálogo, Comparador). Investigue:
+Se o registro está sendo salvo na tabela que as telas públicas leem, ou fica preso numa tabela separada de "aprovados" nunca sincronizada.
+Se a aprovação cria corretamente um novo jogador (se não existir) ou vincula à carta certa (se já existir), sem erro de nome/matching como visto antes.
+Reporte exatamente onde a informação se perde. Teste aprovando uma sugestão nova e confirme que aparece em "Jogadores" logo depois.
+2. Limpeza de Técnicos/Gerentes fictícios:
+Remova da base de Gerentes todos os técnicos com foto de silhueta genérica combinada com nome/clube inexistentes (ex: Sotirio Tellini, Salva Doron, Giovam Ripa, Jarabe Laporta, Thomas Gurpegui, Dino Millesi, Luis A. Roman, Cristo Valbuena). Mantenha como base confiável: José Mourinho, Maurizio Sarri, Massimiliano Allegri, Simone Inzaghi, Thomas Tuchel, Cesc Fàbregas, Steven Gerrard, Lionel Scaloni, Ruben Amorim, Xabi Alonso, Didier Deschamps. Novos técnicos devem ser adicionados via sugestão da comunidade (mesmo fluxo do Sugerir Carta), não gerados automaticamente.
+3. Comando de voz na Análise de Time:
+A leitura de voz não funciona ("Voice not found" em muitos dispositivos). Implemente com a melhor voz disponível no navegador (speechSynthesis.getVoices(), priorizando vozes "Google português do Brasil"/Natural/Neural). Divida o texto em blocos por frase para leitura completa sem cortes. Se nenhuma voz em português estiver disponível, mostre aviso claro.
+4. Análise de Time — visual de campo + profundidade:
+Adicione uma representação visual de campo (retângulo com marcações de área, meio-campo, grande área) com zonas destacadas indicando pontos fortes/fracos por setor, inspirada na visualização de "zona de atuação" do jogo — com identidade visual própria (dark + verde-limão), sem copiar assets de ninguém.
+Use como base de raciocínio o documento tático interno do Apolo Games (fluxo: formação → estilos de jogo → padrão de sintomas, ex: "marca muito, sofre muito" → causa → recomendação).
+A resposta deve soar como raciocínio de treinador humano (causa → efeito → recomendação prática), não resumo genérico de IA.
