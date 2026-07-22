@@ -431,13 +431,31 @@ function ScreenshotUploadModal({
   const [loading, setLoading]   = useState(false);
   const [error, setError]       = useState<string | null>(null);
   const [ready, setReady]       = useState<AnalysisResult | null>(null);
+  // Preview URL of the uploaded image (object URL, revoked on close)
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  function reset() { setReady(null); setError(null); }
+  function reset() {
+    setReady(null);
+    setError(null);
+    // Do NOT clear previewUrl here — keep showing the image while retrying
+  }
+
+  function fullReset() {
+    reset();
+    if (previewUrl) { URL.revokeObjectURL(previewUrl); }
+    setPreviewUrl(null);
+  }
 
   async function processFile(file: File) {
+    // Show image preview immediately before any async work
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setPreviewUrl(URL.createObjectURL(file));
+
     setLoading(true);
-    reset();
+    setReady(null);
+    setError(null);
+
     try {
       const reader = new FileReader();
       const base64 = await new Promise<string>((resolve, reject) => {
@@ -446,21 +464,24 @@ function ScreenshotUploadModal({
         reader.readAsDataURL(file);
       });
 
+      // Determine MIME — fallback to jpeg for formats like HEIC
+      const mime = file.type && file.type.startsWith("image/") ? file.type : "image/jpeg";
+
       const resp = await fetch(api("/teams/analyze-from-image"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ imageBase64: base64, mimeType: file.type }),
+        body: JSON.stringify({ imageBase64: base64, mimeType: mime }),
       });
 
       if (!resp.ok) {
-        const err = await resp.json().catch(() => ({})) as { error?: string };
-        throw new Error(err.error ?? `Erro ${resp.status}`);
+        const errBody = await resp.json().catch(() => ({})) as { error?: string };
+        throw new Error(errBody.error ?? `Erro ${resp.status} — tente novamente`);
       }
 
       const result = await resp.json() as AnalysisResult;
       setReady(result);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Falha ao analisar imagem");
+      setError(err instanceof Error ? err.message : "Falha ao analisar imagem. Tente novamente.");
     } finally {
       setLoading(false);
     }
@@ -476,17 +497,19 @@ function ScreenshotUploadModal({
   function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (file) void processFile(file);
+    // Reset input so same file can be re-selected after an error
+    e.target.value = "";
   }
 
   function confirm() {
     if (!ready) return;
     onAnalyzed(ready);
     onClose();
-    reset();
+    fullReset();
   }
 
   return (
-    <Dialog open={open} onOpenChange={v => { if (!v) { onClose(); reset(); } }}>
+    <Dialog open={open} onOpenChange={v => { if (!v) { onClose(); fullReset(); } }}>
       <DialogContent className="bg-card border-card-border text-foreground max-w-lg">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
@@ -496,10 +519,29 @@ function ScreenshotUploadModal({
         </DialogHeader>
 
         <p className="text-sm text-muted-foreground -mt-1">
-          Envie uma captura de tela do seu time no eFootball. A IA lê a imagem e gera a análise completa — sem precisar cadastrar jogadores.
+          Envie uma captura de tela do seu time no eFootball. A IA lê a imagem e gera a análise tática completa.
         </p>
 
-        {!ready && (
+        {/* ── Image preview — always shown once a file is selected ── */}
+        {previewUrl && (
+          <div className="relative rounded-xl overflow-hidden border border-card-border bg-black/40">
+            <img
+              src={previewUrl}
+              alt="Print enviado"
+              className="w-full max-h-52 object-contain"
+            />
+            {/* Loading overlay */}
+            {loading && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/60 backdrop-blur-sm">
+                <Loader2 className="w-8 h-8 animate-spin text-primary" />
+                <p className="text-xs font-semibold text-white">Gemini está lendo seu print…</p>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ── Drop zone — shown when no image selected yet ── */}
+        {!previewUrl && (
           <div
             className={`relative border-2 border-dashed rounded-xl p-8 text-center transition-colors cursor-pointer
               ${dragging ? "border-primary bg-primary/5" : "border-card-border hover:border-primary/40 hover:bg-card-border/20"}`}
@@ -508,49 +550,48 @@ function ScreenshotUploadModal({
             onDrop={handleDrop}
             onClick={() => fileRef.current?.click()}
           >
-            <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={handleFileChange} />
-            {loading ? (
-              <div className="flex flex-col items-center gap-3">
-                <Loader2 className="w-10 h-10 animate-spin text-primary" />
-                <p className="text-sm font-medium text-white">Analisando com IA…</p>
-                <p className="text-xs text-muted-foreground">Gemini está lendo e interpretando seu print</p>
+            <div className="flex flex-col items-center gap-3">
+              <div className="w-14 h-14 rounded-full bg-primary/10 flex items-center justify-center">
+                <Camera className="w-7 h-7 text-primary" />
               </div>
-            ) : (
-              <div className="flex flex-col items-center gap-3">
-                <div className="w-14 h-14 rounded-full bg-primary/10 flex items-center justify-center">
-                  <Camera className="w-7 h-7 text-primary" />
-                </div>
-                <div>
-                  <p className="font-semibold text-white">Arraste o print aqui</p>
-                  <p className="text-sm text-muted-foreground mt-1">ou clique para selecionar</p>
-                </div>
-                <p className="text-xs text-muted-foreground">PNG, JPG, WEBP — tela do elenco, squad builder ou formação</p>
+              <div>
+                <p className="font-semibold text-white">Arraste o print aqui</p>
+                <p className="text-sm text-muted-foreground mt-1">ou clique para selecionar</p>
               </div>
-            )}
+              <p className="text-xs text-muted-foreground">PNG, JPG, WEBP — tela do elenco ou squad builder</p>
+            </div>
           </div>
         )}
 
-        {error && (
+        <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={handleFileChange} />
+
+        {/* ── Error ── */}
+        {error && !loading && (
           <div className="bg-destructive/10 border border-destructive/30 rounded-lg p-3 text-sm text-red-400">
             <p className="font-semibold mb-0.5">Erro ao analisar</p>
-            <p>{error}</p>
-            <button className="mt-2 text-xs underline opacity-70" onClick={reset}>Tentar novamente</button>
+            <p className="leading-relaxed">{error}</p>
+            <button
+              className="mt-2 text-xs underline opacity-70 hover:opacity-100"
+              onClick={() => fileRef.current?.click()}
+            >
+              Tentar com outra imagem
+            </button>
           </div>
         )}
 
-        {ready && (
-          <div className="space-y-4">
-            <div className="bg-primary/5 border border-primary/20 rounded-xl p-4 space-y-3">
+        {/* ── Success ── */}
+        {ready && !loading && (
+          <div className="space-y-3">
+            <div className="bg-primary/5 border border-primary/20 rounded-xl p-3 space-y-2">
               <div className="flex items-center gap-2">
                 <div className="w-2 h-2 rounded-full bg-primary" />
                 <p className="text-sm font-bold text-primary">Análise pronta!</p>
+                {ready.formation && (
+                  <Badge className="ml-auto bg-primary text-primary-foreground font-mono text-xs">
+                    {ready.formation}
+                  </Badge>
+                )}
               </div>
-              {ready.formation && (
-                <div className="flex items-center gap-2">
-                  <Badge className="bg-primary text-primary-foreground font-mono">{ready.formation}</Badge>
-                  <span className="text-xs text-muted-foreground">formação detectada</span>
-                </div>
-              )}
               {ready.aiAnalysis?.resumoTatico && (
                 <p className="text-xs text-white/70 leading-relaxed line-clamp-3">
                   {ready.aiAnalysis.resumoTatico}
@@ -558,14 +599,21 @@ function ScreenshotUploadModal({
               )}
             </div>
             <div className="flex gap-3">
-              <Button variant="outline" className="flex-1" onClick={() => { reset(); }}>
-                Nova Imagem
+              <Button variant="outline" size="sm" className="flex-1" onClick={() => { reset(); fileRef.current?.click(); }}>
+                Trocar Imagem
               </Button>
-              <Button className="flex-1 font-bold" onClick={confirm}>
+              <Button size="sm" className="flex-1 font-bold" onClick={confirm}>
                 Ver Análise Completa
               </Button>
             </div>
           </div>
+        )}
+
+        {/* ── Retry button when no image yet and no loading ── */}
+        {previewUrl && !loading && !ready && !error && (
+          <Button variant="outline" size="sm" className="w-full" onClick={() => fileRef.current?.click()}>
+            Trocar Imagem
+          </Button>
         )}
       </DialogContent>
     </Dialog>

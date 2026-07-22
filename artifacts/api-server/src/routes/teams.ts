@@ -306,27 +306,56 @@ Responda APENAS com JSON válido. Sem markdown, sem texto antes ou depois.
   "resumoTatico": "3-4 frases no tom de treinador conversando — começa pelo problema mais urgente, explica a causa, termina com a ação mais importante. Sem introduções genéricas. Vai direto."
 }`;
 
+  // Wrap everything — including the outer guard — to ensure the response is
+  // always JSON even when the Gemini SDK throws a GoogleGenerativeAIFetchError
+  // whose .status property (e.g. 512 = gRPC UNKNOWN) would be picked up by
+  // Express's default error handler and sent as a non-JSON plain-text response.
   try {
-    const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
-      contents: [{
-        role: "user",
-        parts: [
-          { inlineData: { mimeType: imgMime, data: imageBase64 } },
-          { text: prompt },
-        ],
-      }],
-      config: { maxOutputTokens: 8192 },
-    });
+    let geminiResponse: Awaited<ReturnType<typeof ai.models.generateContent>>;
+    try {
+      geminiResponse = await ai.models.generateContent({
+        model: "gemini-2.5-flash",
+        contents: [{
+          role: "user",
+          parts: [
+            { inlineData: { mimeType: imgMime, data: imageBase64 } },
+            { text: prompt },
+          ],
+        }],
+        config: {
+          maxOutputTokens: 8192,
+          // Limit thinking budget so image analysis doesn't exhaust the token
+          // budget on reasoning before generating the actual JSON response.
+          thinkingConfig: { thinkingBudget: 1024 },
+        },
+      });
+    } catch (geminiErr) {
+      // Gemini SDK errors carry a .status (HTTP/gRPC code) and .message.
+      // We must catch here and re-throw as a plain Error so Express never
+      // sees the .status property and returns a non-JSON response.
+      const geminiMsg = geminiErr instanceof Error ? geminiErr.message : String(geminiErr);
+      const geminiStatus = (geminiErr as { status?: number }).status ?? 0;
+      console.error(`[analyze-from-image] Gemini error status=${geminiStatus}:`, geminiMsg);
 
-    const raw = response.text ?? "";
+      // Give the user an actionable Portuguese message
+      let userMsg = "A IA não conseguiu processar a imagem. Tente novamente.";
+      if (geminiStatus === 429) userMsg = "Limite de requisições atingido — aguarde alguns segundos e tente novamente.";
+      else if (geminiStatus === 400) userMsg = "Formato de imagem não suportado. Envie PNG, JPG ou WEBP.";
+      else if (geminiMsg.toLowerCase().includes("size") || geminiMsg.toLowerCase().includes("large"))
+        userMsg = "Imagem muito grande. Reduza o tamanho ou comprima o arquivo antes de enviar.";
+
+      res.status(422).json({ error: userMsg, detail: geminiMsg });
+      return;
+    }
+
+    const raw = geminiResponse.text ?? "";
     console.log("[analyze-from-image] raw (first 600):", raw.slice(0, 600));
 
     const firstBrace = raw.indexOf("{");
     const lastBrace  = raw.lastIndexOf("}");
     if (firstBrace === -1 || lastBrace === -1 || lastBrace <= firstBrace) {
       console.error("[analyze-from-image] no JSON found. raw:", raw.slice(0, 400));
-      res.status(422).json({ error: "Could not parse AI response — no JSON object found" });
+      res.status(422).json({ error: "A IA respondeu mas não conseguiu gerar a análise em formato válido. Tente novamente com uma imagem mais nítida." });
       return;
     }
 
@@ -335,7 +364,7 @@ Responda APENAS com JSON válido. Sem markdown, sem texto antes ou depois.
       parsed = JSON.parse(raw.slice(firstBrace, lastBrace + 1)) as Record<string, unknown>;
     } catch (parseErr) {
       console.error("[analyze-from-image] JSON.parse failed:", parseErr);
-      res.status(422).json({ error: "Could not parse AI response" });
+      res.status(422).json({ error: "Erro ao interpretar resposta da IA. Tente novamente." });
       return;
     }
 
@@ -378,9 +407,10 @@ Responda APENAS com JSON válido. Sem markdown, sem texto antes ou depois.
       aiAnalysis,
     });
   } catch (err) {
+    // Outer catch: should never reach here, but guarantees a JSON response
     const msg = err instanceof Error ? err.message : "Unknown error";
-    console.error("[analyze-from-image] error:", msg);
-    res.status(500).json({ error: `Image analysis failed: ${msg}` });
+    console.error("[analyze-from-image] unexpected error:", msg);
+    res.status(500).json({ error: "Erro inesperado ao analisar imagem. Tente novamente." });
   }
 });
 
