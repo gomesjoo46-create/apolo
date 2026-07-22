@@ -55,6 +55,10 @@ export const ESTILOS_POR_POSICAO = {
       descricao: "Alta qualidade de passe e visão de jogo. Organiza o ataque com passes precisos.",
     },
     {
+      nome: "Clássico Número 10",
+      descricao: "Outro estilo forte de organização pelo meio — distribui o jogo com qualidade similar ao Armador Criativo mas com um perfil mais clássico de camisa 10. Boa alternativa quando o Armador Criativo já está funcionando e se quer uma variação de estilo.",
+    },
+    {
       nome: "Jogador de Infiltração",
       descricao: "Fica posicionado no meio-campo mas assim que o time toca a bola ele se infiltra na área adversária, virando uma peça extra de ataque de surpresa. Gera gols de segunda linha sem ser um ponta.",
       atencao: "Pode deixar espaços no meio quando o time perde a bola — exige um volante de cobertura.",
@@ -185,6 +189,42 @@ export const DIAGNOSTICOS = [
     ],
   },
   {
+    sintoma: "Estou levando muito gol mesmo com o time bem montado",
+    causas: [
+      "Incompatibilidade de velocidade entre os zagueiros do usuário e os atacantes adversários — se o rival usa jogadores rápidos (ex: Mbappé, Vinícius Júnior, Lamine Yamal), um zagueiro lento simplesmente não consegue acompanhar mesmo com estilo e posicionamento corretos",
+      "Problema específico de matchup de atributo, não de erro tático geral",
+    ],
+    solucoes: [
+      "Antes de mexer na formação ou nos estilos, verificar a velocidade (PAC) dos zagueiros vs a velocidade dos atacantes adversários que mais marcaram",
+      "Se o rival usa pontas/atacantes com PAC 90+, considerar zagueiros com PAC mais alto ou trocar a formação para ter mais cobertura defensiva na linha de fundo",
+      "Não confundir esse padrão com erro de estilo de jogo — é incompatibilidade de atributo físico, não tático",
+    ],
+    observacao: "Se possível, inferir da imagem ou do contexto quais jogadores adversários mais marcaram e checar se têm velocidade acima de 88-90.",
+  },
+  {
+    sintoma: "Tenho dois Meias Versáteis bons mas o meio não está marcando bem",
+    causas: [
+      "Dois Meias Versáteis cobrem razoavelmente bem, mas nenhum tem o comportamento de rastreio agressivo do Primeiro Volante (bot automático mesmo sem cursor) nem a perseguição do Destruidor",
+      "O adversário consegue carregar a bola pelo meio sem ser pressionado com força suficiente",
+    ],
+    solucoes: [
+      "Trocar para 1 Primeiro Volante + 1 Destruidor: o Primeiro Volante rastreia o portador mesmo sem o cursor de controle nele (bot automático), enquanto o Destruidor persegue de forma mais agressiva e fora de posição se necessário",
+      "Alternativa menos radical: 1 Primeiro Volante + 1 Meia Versátil — mantém equilíbrio mas entrega mais cobertura automática",
+    ],
+  },
+  {
+    sintoma: "Ala Produtivo (ponta) não está rendendo",
+    causas: [
+      "Pode ser questão de atributos individuais insuficientes para a função, não de estilo errado",
+      "Ala Produtiva depende de bons atributos de cruzamento, finalização, sucesso em dribles e passe — se um ou mais desses estiverem baixos, o estilo certo não resolve",
+    ],
+    solucoes: [
+      "Antes de trocar o jogador, analisar os atributos individuais: cruzamento (CRO), finalização (SHO), taxa de sucesso em dribles e passe (PAS)",
+      "Se os atributos estiverem adequados e o problema persistir, aí sim considerar trocar o jogador — mas o estilo Ala Produtiva continua sendo o correto para a posição",
+      "Se cruzamento estiver alto mas finalização baixa, o jogador serve mais para servir do que finalizar — ajustar o posicionamento dos companheiros para aproveitar isso",
+    ],
+  },
+  {
     sintoma: "Time cria e marca, mas sofre gols decisivos no fim da partida — não consigo evoluir de divisão",
     causas: [
       "Padrão clássico de dois laterais ofensivos + zagueiro lento ou Destruidor: o time ataca bem mas fica vulnerável nos últimos minutos quando está cansado e os laterais não voltam a tempo",
@@ -217,7 +257,7 @@ export function buildKnowledgeContext(): string {
 
   lines.push("ATACANTES (CF/SS): Artilheiro (finalização pura) | Homem de Área (físico + área) | Pivô (estático, precisa de chegadores ao redor).");
 
-  lines.push("MEIA-ATACANTE (AMF): Criativo (passes/visão) | Jogador de Infiltração (chega na área para finalizar — mas pode deixar espaços).");
+  lines.push("MEIA-ATACANTE (AMF): Criativo (passes/visão) | Clássico Número 10 (organização pelo meio, variação do Armador Criativo — boa alternativa quando o time já funciona e quer mudar o estilo de camisa 10) | Jogador de Infiltração (chega na área para finalizar — mas pode deixar espaços).");
 
   lines.push("MEIO-CAMPO (CMF/DMF): Primeiro Volante (rastreia, faz bot, protege a defesa — pouco ofensivo) | Meia Versátil (marca e ataca) | Orquestrador (controle de ritmo, passe, não sobe muito) | Armador Criativo (passes de qualidade, mais ofensivo).");
 
@@ -241,6 +281,8 @@ export function buildKnowledgeContext(): string {
     lines.push(`Sintoma: "${d.sintoma}"`);
     lines.push(`  Causas prováveis: ${d.causas.join(" | ")}`);
     lines.push(`  Soluções: ${d.solucoes.join(" | ")}`);
+    const obs = (d as { observacao?: string }).observacao;
+    if (obs) lines.push(`  Observação: ${obs}`);
   }
 
   lines.push("");
