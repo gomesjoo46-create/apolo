@@ -2,63 +2,75 @@ import { Router } from "express";
 
 const router = Router();
 
+// ── Divide texto em chunks de ≤150 chars no limite de palavras ────────────────
+function splitTextChunks(text: string, maxLen = 150): string[] {
+  const chunks: string[] = [];
+  let remaining = text.trim();
+  while (remaining.length > 0) {
+    if (remaining.length <= maxLen) {
+      chunks.push(remaining);
+      break;
+    }
+    // Corta no último espaço antes de maxLen
+    let cut = remaining.lastIndexOf(" ", maxLen);
+    if (cut <= 0) cut = maxLen;
+    chunks.push(remaining.slice(0, cut).trim());
+    remaining = remaining.slice(cut).trim();
+  }
+  return chunks.filter(Boolean);
+}
+
 // ── POST /api/tts ─────────────────────────────────────────────────────────────
-// Converts a text chunk to MP3 via Google Cloud Text-to-Speech Neural2.
-// Returns { audioContent: base64 } ready to embed as "data:audio/mp3;base64,…"
-// Caller splits long texts into ≤4500 char chunks before calling (useTTS hook).
+// Converte texto em MP3 via Google Translate TTS (pt-BR, sem API key).
+// Divide o texto em chunks, busca cada um em paralelo, concatena e retorna
+// { audioContent: base64 } — mesmo contrato que o frontend já usa.
 router.post("/tts", async (req, res): Promise<void> => {
-  const { text, voice = "pt-BR-Neural2-C" } = req.body as {
-    text?: string;
-    voice?: string;
-  };
+  const { text } = req.body as { text?: string };
 
   if (!text || typeof text !== "string" || text.trim() === "") {
     res.status(400).json({ error: "text is required" });
     return;
   }
 
-  const apiKey = process.env.GOOGLE_TTS_API_KEY;
-  if (!apiKey) {
-    res.status(500).json({ error: "GOOGLE_TTS_API_KEY is not configured" });
-    return;
-  }
-
   try {
-    const gcpRes = await fetch(
-      `https://texttospeech.googleapis.com/v1/text:synthesize?key=${apiKey}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          input: { text: text.slice(0, 5000) },
-          voice: { languageCode: "pt-BR", name: voice },
-          audioConfig: {
-            audioEncoding: "MP3",
-            speakingRate: 0.92,
-            pitch: 0.0,
+    const chunks = splitTextChunks(text.slice(0, 5000));
+
+    // Busca todos os chunks em paralelo
+    const buffers = await Promise.all(
+      chunks.map(async (chunk) => {
+        const url =
+          `https://translate.google.com/translate_tts` +
+          `?ie=UTF-8&client=tw-ob&tl=pt-BR&q=${encodeURIComponent(chunk)}`;
+
+        const resp = await fetch(url, {
+          headers: {
+            "User-Agent":
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            Referer: "https://translate.google.com/",
           },
-        }),
-      },
+        });
+
+        if (!resp.ok) {
+          console.warn(`[tts] chunk failed (${resp.status}): "${chunk.slice(0, 40)}..."`);
+          return Buffer.alloc(0);
+        }
+
+        return Buffer.from(await resp.arrayBuffer());
+      }),
     );
 
-    if (!gcpRes.ok) {
-      const errBody = await gcpRes.text();
-      console.error("[tts] GCP error:", gcpRes.status, errBody.slice(0, 300));
-      // Mensagens amigáveis para erros de autenticação/configuração
-      if (gcpRes.status === 401 || gcpRes.status === 403) {
-        res.status(503).json({ error: "Voz não disponível no momento." });
-        return;
-      }
-      res.status(gcpRes.status).json({ error: `Erro ao gerar voz (${gcpRes.status}).` });
+    const combined = Buffer.concat(buffers.filter((b) => b.length > 0));
+
+    if (combined.length === 0) {
+      res.status(502).json({ error: "Não foi possível gerar o áudio." });
       return;
     }
 
-    const data = (await gcpRes.json()) as { audioContent: string };
-    res.json({ audioContent: data.audioContent });
+    res.json({ audioContent: combined.toString("base64") });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Unknown error";
-    console.error("[tts] fetch error:", msg);
-    res.status(500).json({ error: `TTS request failed: ${msg}` });
+    console.error("[tts] error:", msg);
+    res.status(500).json({ error: "Erro ao gerar áudio." });
   }
 });
 
