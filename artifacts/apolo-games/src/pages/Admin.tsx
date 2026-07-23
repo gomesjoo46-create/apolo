@@ -38,7 +38,7 @@ interface PlayerCard {
   id: number; playerId: number; variant: string;
   overall: number | null; pace: number | null; shooting: number | null;
   passing: number | null; dribbling: number | null; defending: number | null;
-  physical: number | null;
+  physical: number | null; playingStyle: string | null;
 }
 
 const STAT_FIELDS = ["overall", "pace", "shooting", "passing", "dribbling", "defending", "physical"] as const;
@@ -265,6 +265,13 @@ function SyncPanel({ adminKey, onSynced }: { adminKey: string; onSynced: () => v
 // ────────────────────────────────────────────────────────────
 // Card form (add new variant)
 // ────────────────────────────────────────────────────────────
+// Estilos de jogo comuns no eFootball (sugestões para datalist)
+const PLAYING_STYLE_SUGGESTIONS = [
+  "Destruidor", "Primeiro Volante", "Meia Versátil", "Armador Criativo", "Clássico Número 10",
+  "Ala Produtivo", "Extremo", "Centroavante", "Pivô", "Jogador de Infiltração", "Falso 9",
+  "Lateral Ofensivo", "Lateral Defensivo", "Defensor", "Goleiro",
+];
+
 function CardForm({ adminKey, playerId, existingVariants, onSuccess, onCancel }: {
   adminKey: string; playerId: number; existingVariants: string[];
   onSuccess: () => void; onCancel: () => void;
@@ -274,6 +281,7 @@ function CardForm({ adminKey, playerId, existingVariants, onSuccess, onCancel }:
   const [stats, setStats] = useState<Record<StatField, string>>(
     Object.fromEntries(STAT_FIELDS.map(f => [f, ""])) as Record<StatField, string>
   );
+  const [playingStyle, setPlayingStyle] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -285,6 +293,7 @@ function CardForm({ adminKey, playerId, existingVariants, onSuccess, onCancel }:
     try {
       const body: Record<string, unknown> = { playerId, variant };
       for (const f of STAT_FIELDS) if (stats[f] !== "") body[f] = Number(stats[f]);
+      if (playingStyle.trim()) body.playingStyle = playingStyle.trim();
       const r = await adminFetch("/admin/player-cards", adminKey, {
         method: "POST", body: JSON.stringify(body),
       });
@@ -308,6 +317,9 @@ function CardForm({ adminKey, playerId, existingVariants, onSuccess, onCancel }:
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4 p-4 bg-gray-900 rounded-xl border border-gray-800">
+      <datalist id="playing-style-suggestions">
+        {PLAYING_STYLE_SUGGESTIONS.map(s => <option key={s} value={s} />)}
+      </datalist>
       <div className="flex items-center gap-3">
         <label className="text-xs text-gray-400 uppercase tracking-wide">Variante</label>
         <select value={variant} onChange={e => setVariant(e.target.value as CardVariant)}
@@ -320,6 +332,16 @@ function CardForm({ adminKey, playerId, existingVariants, onSuccess, onCancel }:
         {STAT_FIELDS.map(f => (
           <StatInput key={f} label={STAT_LABELS[f]} name={f} value={stats[f]} onChange={handleStat} />
         ))}
+      </div>
+      <div>
+        <label className="block text-xs text-gray-400 mb-1.5 uppercase tracking-wide">Estilo de Jogo</label>
+        <input
+          list="playing-style-suggestions"
+          value={playingStyle}
+          onChange={e => setPlayingStyle(e.target.value)}
+          placeholder="ex: Destruidor, Lateral Ofensivo…"
+          className="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white placeholder-gray-600 focus:border-green-500 focus:outline-none"
+        />
       </div>
       {error && <p className="text-xs text-red-400">{error}</p>}
       <div className="flex gap-2 pt-1">
@@ -344,6 +366,9 @@ function PlayerCardsPanel({ adminKey, player, onClose, onChanged }: {
 }) {
   const [cards, setCards] = useState<PlayerCard[]>([]);
   const [adding, setAdding] = useState(false);
+  const [editingStyleCardId, setEditingStyleCardId] = useState<number | null>(null);
+  const [editingStyleValue, setEditingStyleValue] = useState("");
+  const [savingStyle, setSavingStyle] = useState(false);
 
   const loadCards = useCallback(async () => {
     const r = await adminFetch(`/admin/players/${player.id}/cards`, adminKey);
@@ -360,10 +385,32 @@ function PlayerCardsPanel({ adminKey, player, onClose, onChanged }: {
     onChanged();
   }
 
+  function startEditStyle(card: PlayerCard) {
+    setEditingStyleCardId(card.id);
+    setEditingStyleValue(card.playingStyle ?? "");
+  }
+
+  async function saveStyle(cardId: number) {
+    setSavingStyle(true);
+    try {
+      await adminFetch(`/admin/player-cards/${cardId}`, adminKey, {
+        method: "PUT",
+        body: JSON.stringify({ playingStyle: editingStyleValue.trim() || null }),
+      });
+      await loadCards();
+      setEditingStyleCardId(null);
+    } finally {
+      setSavingStyle(false);
+    }
+  }
+
   const existingVariants = cards.map(c => c.variant);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
+      <datalist id="playing-style-suggestions-edit">
+        {PLAYING_STYLE_SUGGESTIONS.map(s => <option key={s} value={s} />)}
+      </datalist>
       <div className="w-full max-w-2xl bg-gray-950 border border-gray-800 rounded-2xl shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between px-6 py-4 border-b border-gray-800">
           <div>
@@ -378,24 +425,60 @@ function PlayerCardsPanel({ adminKey, player, onClose, onChanged }: {
           ) : (
             <div className="space-y-2">
               {cards.map(card => (
-                <div key={card.id} className="flex items-center justify-between p-3 rounded-lg border"
+                <div key={card.id} className="rounded-lg border p-3 space-y-2"
                   style={{ borderColor: `${VARIANT_COLORS[card.variant as CardVariant]}40`, backgroundColor: `${VARIANT_COLORS[card.variant as CardVariant]}08` }}>
-                  <div className="flex items-center gap-3 flex-wrap">
-                    <span className="px-2 py-0.5 rounded text-xs font-bold"
-                      style={{ color: VARIANT_COLORS[card.variant as CardVariant], backgroundColor: `${VARIANT_COLORS[card.variant as CardVariant]}20` }}>
-                      {card.variant}
-                    </span>
-                    {card.overall != null && <span className="text-white font-bold text-sm">{card.overall}</span>}
-                    <div className="flex gap-2 text-xs text-gray-500">
-                      {(["pace","shooting","passing","dribbling","defending","physical"] as const).map(f =>
-                        card[f] != null ? <span key={f}>{STAT_LABELS[f].slice(0,3)}:{card[f]}</span> : null
-                      )}
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-3 flex-wrap">
+                      <span className="px-2 py-0.5 rounded text-xs font-bold"
+                        style={{ color: VARIANT_COLORS[card.variant as CardVariant], backgroundColor: `${VARIANT_COLORS[card.variant as CardVariant]}20` }}>
+                        {card.variant}
+                      </span>
+                      {card.overall != null && <span className="text-white font-bold text-sm">{card.overall}</span>}
+                      <div className="flex gap-2 text-xs text-gray-500">
+                        {(["pace","shooting","passing","dribbling","defending","physical"] as const).map(f =>
+                          card[f] != null ? <span key={f}>{STAT_LABELS[f].slice(0,3)}:{card[f]}</span> : null
+                        )}
+                      </div>
                     </div>
+                    <button onClick={() => deleteCard(card.id, card.variant)}
+                      className="text-xs text-red-500 hover:text-red-300 px-2 py-1 flex-shrink-0">
+                      Remover
+                    </button>
                   </div>
-                  <button onClick={() => deleteCard(card.id, card.variant)}
-                    className="text-xs text-red-500 hover:text-red-300 px-2 py-1 flex-shrink-0">
-                    Remover
-                  </button>
+                  {/* Estilo de jogo — exibição + edição inline */}
+                  {editingStyleCardId === card.id ? (
+                    <div className="flex items-center gap-2 pt-1">
+                      <input
+                        list="playing-style-suggestions-edit"
+                        value={editingStyleValue}
+                        onChange={e => setEditingStyleValue(e.target.value)}
+                        placeholder="ex: Destruidor"
+                        autoFocus
+                        className="flex-1 bg-gray-800 border border-green-500/50 rounded px-2 py-1 text-xs text-white placeholder-gray-600 focus:outline-none"
+                      />
+                      <button onClick={() => saveStyle(card.id)} disabled={savingStyle}
+                        className="text-xs bg-green-500 hover:bg-green-400 disabled:opacity-50 text-black font-bold px-3 py-1 rounded transition-colors">
+                        {savingStyle ? "…" : "Salvar"}
+                      </button>
+                      <button onClick={() => setEditingStyleCardId(null)}
+                        className="text-xs text-gray-500 hover:text-gray-300 px-2 py-1">
+                        ✕
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2 pt-0.5">
+                      <span className="text-xs text-gray-500">Estilo:</span>
+                      {card.playingStyle ? (
+                        <span className="text-xs text-green-400 font-medium">{card.playingStyle}</span>
+                      ) : (
+                        <span className="text-xs text-gray-600 italic">não definido</span>
+                      )}
+                      <button onClick={() => startEditStyle(card)}
+                        className="text-xs text-gray-600 hover:text-gray-300 px-1 transition-colors">
+                        ✎
+                      </button>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

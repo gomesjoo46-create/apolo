@@ -19,6 +19,7 @@ type PlayerRow = {
   overall: number | null; pace: number | null; shooting: number | null;
   passing: number | null; dribbling: number | null; defending: number | null;
   physical: number | null;
+  playingStyle: string | null;
 };
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -67,9 +68,10 @@ async function generateAiAnalysis(
   overallRating: number,
 ): Promise<AiAnalysis | null> {
   const playerList = players
-    .map(p =>
-      `  - ${p.name} (${p.position}): OVR ${statLabel(p.overall)}, PAC ${statLabel(p.pace)}, SHO ${statLabel(p.shooting)}, PAS ${statLabel(p.passing)}, DRI ${statLabel(p.dribbling)}, DEF ${statLabel(p.defending)}, PHY ${statLabel(p.physical)}`,
-    )
+    .map(p => {
+      const style = p.playingStyle?.trim() || "—";
+      return `  - ${p.name} (${p.position}) [${style}]: OVR ${statLabel(p.overall)}, PAC ${statLabel(p.pace)}, SHO ${statLabel(p.shooting)}, PAS ${statLabel(p.passing)}, DRI ${statLabel(p.dribbling)}, DEF ${statLabel(p.defending)}, PHY ${statLabel(p.physical)}`;
+    })
     .join("\n");
 
   const knowledgeContext = buildKnowledgeContext();
@@ -84,11 +86,17 @@ ${knowledgeContext}
 FORMAÇÃO: ${formation}
 OVERALL: ${overallRating} | ATAQUE: ${attackRating} | MEIO: ${midfieldRating} | DEFESA: ${defenseRating}
 
-JOGADORES (posição: OVR PAC SHO PAS DRI DEF PHY):
+JOGADORES (posição [estilo de jogo]: OVR PAC SHO PAS DRI DEF PHY):
 ${playerList}
 
+⚠ REGRA CRÍTICA — estilos de jogo:
+Os estilos entre colchetes são os ÚNICOS confirmados pelo banco de dados.
+- Se o estilo é "—", esse jogador não tem estilo registrado. NÃO invente um para ele.
+- Só mencione combinações problemáticas (ex: "dois Destruidores", "dois Laterais Ofensivos") se os dados confirmarem explicitamente.
+- Nunca assuma estilo com base em posição, stats ou nome do jogador.
+
 === O QUE FAZER ===
-Identifique os padrões reais desse time — estilos de jogo, desequilíbrios táticos, combinações que funcionam ou falham no eFootball. Cite posições e estilos concretos. Para cada problema: o que acontece em jogo, por que, e o que fazer.
+Identifique os padrões reais desse time. Use apenas os estilos confirmados acima. Para cada problema identificado: o que acontece em jogo, por que, e o que fazer.
 
 === FORMATO ===
 Só JSON válido. Sem markdown.
@@ -172,13 +180,14 @@ router.post("/teams/analysis", async (req, res): Promise<void> => {
             nationality: playersTable.nationality,
             age:         playersTable.age,
             jerseyNumber: playersTable.jerseyNumber,
-            overall:     playerCardsTable.overall,
-            pace:        playerCardsTable.pace,
-            shooting:    playerCardsTable.shooting,
-            passing:     playerCardsTable.passing,
-            dribbling:   playerCardsTable.dribbling,
-            defending:   playerCardsTable.defending,
-            physical:    playerCardsTable.physical,
+            overall:      playerCardsTable.overall,
+            pace:         playerCardsTable.pace,
+            shooting:     playerCardsTable.shooting,
+            passing:      playerCardsTable.passing,
+            dribbling:    playerCardsTable.dribbling,
+            defending:    playerCardsTable.defending,
+            physical:     playerCardsTable.physical,
+            playingStyle: playerCardsTable.playingStyle,
           })
           .from(playersTable)
           .leftJoin(

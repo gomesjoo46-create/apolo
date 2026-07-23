@@ -227,7 +227,7 @@ router.get("/admin/players/:id/cards", async (req, res): Promise<void> => {
 
 // POST /api/admin/player-cards — create a new card variant
 router.post("/admin/player-cards", async (req, res): Promise<void> => {
-  const { playerId, variant, overall, pace, shooting, passing, dribbling, defending, physical } = req.body ?? {};
+  const { playerId, variant, overall, pace, shooting, passing, dribbling, defending, physical, playingStyle } = req.body ?? {};
 
   if (!playerId || !variant) {
     res.status(400).json({ error: "playerId and variant are required" });
@@ -252,6 +252,7 @@ router.post("/admin/player-cards", async (req, res): Promise<void> => {
         dribbling: dribbling != null ? Number(dribbling) : null,
         defending: defending != null ? Number(defending) : null,
         physical: physical != null ? Number(physical) : null,
+        playingStyle: typeof playingStyle === "string" && playingStyle.trim() ? playingStyle.trim() : null,
       })
       .returning();
 
@@ -270,20 +271,23 @@ router.put("/admin/player-cards/:id", async (req, res): Promise<void> => {
   const cardId = parseInt(req.params.id ?? "", 10);
   if (isNaN(cardId)) { res.status(400).json({ error: "Invalid id" }); return; }
 
-  const { overall, pace, shooting, passing, dribbling, defending, physical } = req.body ?? {};
+  const { overall, pace, shooting, passing, dribbling, defending, physical, playingStyle } = req.body ?? {};
+
+  const setValues: Record<string, unknown> = { updatedAt: new Date() };
+  if (overall    !== undefined) setValues.overall    = overall    != null ? Number(overall)    : null;
+  if (pace       !== undefined) setValues.pace       = pace       != null ? Number(pace)       : null;
+  if (shooting   !== undefined) setValues.shooting   = shooting   != null ? Number(shooting)   : null;
+  if (passing    !== undefined) setValues.passing    = passing    != null ? Number(passing)    : null;
+  if (dribbling  !== undefined) setValues.dribbling  = dribbling  != null ? Number(dribbling)  : null;
+  if (defending  !== undefined) setValues.defending  = defending  != null ? Number(defending)  : null;
+  if (physical   !== undefined) setValues.physical   = physical   != null ? Number(physical)   : null;
+  if (playingStyle !== undefined) {
+    setValues.playingStyle = typeof playingStyle === "string" && playingStyle.trim() ? playingStyle.trim() : null;
+  }
 
   const [card] = await db
     .update(playerCardsTable)
-    .set({
-      overall: overall != null ? Number(overall) : null,
-      pace: pace != null ? Number(pace) : null,
-      shooting: shooting != null ? Number(shooting) : null,
-      passing: passing != null ? Number(passing) : null,
-      dribbling: dribbling != null ? Number(dribbling) : null,
-      defending: defending != null ? Number(defending) : null,
-      physical: physical != null ? Number(physical) : null,
-      updatedAt: new Date(),
-    })
+    .set(setValues)
     .where(eq(playerCardsTable.id, cardId))
     .returning();
 

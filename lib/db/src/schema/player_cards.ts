@@ -37,6 +37,7 @@ export const playerCardsTable = pgTable("player_cards", {
   maxDribbling: integer("max_dribbling"),
   maxDefending: integer("max_defending"),
   maxPhysical: integer("max_physical"),
+  playingStyle: text("playing_style"),          // estilo de jogo real (ex: "Destruidor", "Lateral Ofensivo")
   skills: text("skills").array(),
   source: text("source").default("generated"), // generated | admin | community
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow(),
