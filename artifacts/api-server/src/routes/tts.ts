@@ -44,7 +44,12 @@ router.post("/tts", async (req, res): Promise<void> => {
     if (!gcpRes.ok) {
       const errBody = await gcpRes.text();
       console.error("[tts] GCP error:", gcpRes.status, errBody.slice(0, 300));
-      res.status(gcpRes.status).json({ error: `Google TTS error: ${errBody.slice(0, 200)}` });
+      // Mensagens amigáveis para erros de autenticação/configuração
+      if (gcpRes.status === 401 || gcpRes.status === 403) {
+        res.status(503).json({ error: "Voz não disponível no momento." });
+        return;
+      }
+      res.status(gcpRes.status).json({ error: `Erro ao gerar voz (${gcpRes.status}).` });
       return;
     }
 
