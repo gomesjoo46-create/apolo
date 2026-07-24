@@ -20,5 +20,66 @@
   <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
+    <!-- Remove widgets injetados pela plataforma de hospedagem -->
+    <style>
+      replit-app-rating,
+      [data-replit],
+      [id*="replit"],
+      [class*="replit"],
+      iframe[src*="replit.com"],
+      iframe[src*="replit.app"] {
+        display: none !important;
+        visibility: hidden !important;
+        opacity: 0 !important;
+        pointer-events: none !important;
+      }
+    </style>
+    <script>
+      (function () {
+        var TAGS = ['replit-app-rating', 'replit-badge'];
+        var ATTRS = ['data-replit', 'data-replit-app'];
+        var KEY_PARTS = ['replit'];
+
+        function shouldRemove(el) {
+          if (!el || !el.tagName) return false;
+          var tag = el.tagName.toLowerCase();
+          if (TAGS.includes(tag)) return true;
+          for (var a of ATTRS) { if (el.hasAttribute && el.hasAttribute(a)) return true; }
+          for (var k of KEY_PARTS) {
+            if (el.id && el.id.toLowerCase().includes(k)) return true;
+            if (el.className && typeof el.className === 'string' && el.className.toLowerCase().includes(k)) return true;
+            if (tag === 'iframe') {
+              var src = el.getAttribute('src') || '';
+              if (src.includes(k)) return true;
+            }
+          }
+          return false;
+        }
+
+        function purge(root) {
+          root = root || document;
+          root.querySelectorAll('*').forEach(function (el) {
+            if (shouldRemove(el)) { el.remove(); return; }
+            // shadow DOM
+            if (el.shadowRoot) purge(el.shadowRoot);
+          });
+        }
+
+        var obs = new MutationObserver(function (mutations) {
+          mutations.forEach(function (m) {
+            m.addedNodes.forEach(function (node) {
+              if (node.nodeType === 1) {
+                if (shouldRemove(node)) { node.remove(); }
+                else purge(node);
+              }
+            });
+          });
+        });
+        obs.observe(document.documentElement, { childList: true, subtree: true });
+        document.addEventListener('DOMContentLoaded', function () { purge(); });
+        setTimeout(function () { purge(); }, 500);
+        setTimeout(function () { purge(); }, 1500);
+      })();
+    </script>
   </body>
 </html>
