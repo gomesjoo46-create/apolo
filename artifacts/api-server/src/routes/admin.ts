@@ -767,8 +767,8 @@ router.post("/admin/restore-players", async (_req, res): Promise<void> => {
         nationality:  r.nationality ?? null,
         age:          r.age ?? null,
         jerseyNumber: r.jersey_number ?? null,
-        externalId:   r.external_id ?? null,
-        apiTeamId:    r.api_team_id ?? null,
+        // Omitindo externalId e apiTeamId para evitar conflito de unique constraint
+        // em produção onde os mesmos external_ids podem estar associados a IDs diferentes.
       }));
       await db.insert(playersTable).values(values)
         .onConflictDoUpdate({
