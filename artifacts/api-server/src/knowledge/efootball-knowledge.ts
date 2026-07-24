@@ -225,6 +225,20 @@ export const DIAGNOSTICOS = [
     ],
   },
   {
+    sintoma: "Time não troca passe bem / saída de bola ruim / build-up travado",
+    causas: [
+      "PASSO 1 — atributos: verificar se os jogadores envolvidos na saída de bola têm bom passe alto e passe rasteiro (ideal: acima de 90). Se estiverem abaixo disso, o problema é de qualidade individual.",
+      "PASSO 2 — formação: se os atributos de passe estão ok (ex: usando Luka Modrić, Xabi Alonso ou equivalentes), o problema provavelmente é a formação. A estrutura pode estar deixando o time sem um distribuidor de jogo bem posicionado.",
+      "PASSO 3 — estilos de jogo: se já trocou a formação e ainda não resolveu, o problema está nos estilos dos jogadores no meio-campo. Dois volantes (Primeiro Volante) que não chegam ao ataque travam a criação.",
+    ],
+    solucoes: [
+      "PASSO 1: antes de qualquer outra mudança, abre a ficha dos jogadores que deveriam distribuir o jogo e confere passe alto e passe rasteiro. Se ambos estiverem acima de 85-90 e mesmo assim o passe não flui, o jogador não é o problema — passa pro passo 2.",
+      "PASSO 2 (formação): muda a formação. Talvez o time esteja sem um armador criativo, sem um jogador de filtração ou sem um artilheiro que fixe a defesa e abra espaço. A formação certa para o elenco faz mais diferença que trocar jogadores.",
+      "PASSO 3 (estilos): se a formação não resolveu, troca os estilos de jogo dos meias. Dois Primeiros Volantes travam a criação — substitui por: 2 Meias Versáteis (mais equilíbrio), ou 1 Meia Versátil + 1 Armador Criativo (mais qualidade de passe), ou testa combinações até o jogo fluir.",
+    ],
+    observacao: "Siga sempre a ordem: 1º atributos → 2º formação → 3º estilos. Não pule etapas — troca de jogador é o último recurso.",
+  },
+  {
     sintoma: "Time cria e marca, mas sofre gols decisivos no fim da partida — não consigo evoluir de divisão",
     causas: [
       "Padrão clássico de dois laterais ofensivos + zagueiro lento ou Destruidor: o time ataca bem mas fica vulnerável nos últimos minutos quando está cansado e os laterais não voltam a tempo",
