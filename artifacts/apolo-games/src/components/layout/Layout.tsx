@@ -1,6 +1,62 @@
-import React, { useState, useCallback } from "react";
+import React, { useState, useCallback, useEffect } from "react";
 import { Sidebar } from "./Sidebar";
-import { Menu, Search, Bell } from "lucide-react";
+import { Menu, Search, Bell, X, LineChart, Instagram } from "lucide-react";
+import { Link } from "wouter";
+import { useAuth } from "@/context/AuthContext";
+
+const NOTIF_MESSAGES = [
+  "🎯 Já analisou seu time hoje? A APOLO encontra os pontos fracos que você não viu.",
+  "⚡ Treinamento novo, time novo. Atualiza a análise do seu time!",
+  "🔍 Seu esquema tático está otimizado? Descubra agora na Análise de Time.",
+  "🏆 Os melhores jogadores analisam o time antes de jogar. E você?",
+  "📊 Nova rodada, nova análise. Mantenha seu time no nível máximo!",
+];
+
+function NotificationBar() {
+  const { user } = useAuth();
+  const [visible, setVisible] = useState(false);
+  const [message, setMessage] = useState("");
+
+  useEffect(() => {
+    if (!user) return;
+    // Mostra uma vez por sessão do browser
+    const dismissed = sessionStorage.getItem("apolo_notif_dismissed");
+    if (dismissed) return;
+    // Escolhe mensagem aleatória
+    const idx = Math.floor(Math.random() * NOTIF_MESSAGES.length);
+    setMessage(NOTIF_MESSAGES[idx]);
+    setVisible(true);
+  }, [user]);
+
+  function dismiss() {
+    sessionStorage.setItem("apolo_notif_dismissed", "1");
+    setVisible(false);
+  }
+
+  if (!visible) return null;
+
+  return (
+    <div className="relative flex items-center gap-3 px-4 py-2.5 bg-primary/10 border-b border-primary/20 text-sm">
+      <LineChart className="w-4 h-4 text-primary flex-shrink-0" />
+      <span className="flex-1 text-sidebar-foreground/90 leading-snug">{message}</span>
+      <Link
+        href="/analise"
+        onClick={dismiss}
+        className="flex-shrink-0 text-xs font-semibold text-primary hover:text-primary/80 underline underline-offset-2 transition-colors"
+      >
+        Analisar agora
+      </Link>
+      <button
+        type="button"
+        onClick={dismiss}
+        className="flex-shrink-0 p-0.5 rounded text-sidebar-foreground/40 hover:text-sidebar-foreground/80 transition-colors"
+        aria-label="Fechar"
+      >
+        <X className="w-4 h-4" />
+      </button>
+    </div>
+  );
+}
 
 export function Layout({ children }: { children: React.ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -71,6 +127,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
             </button>
           </div>
         </header>
+
+        <NotificationBar />
 
         <main className="flex-1 overflow-auto">
           <div className="h-full flex flex-col">
