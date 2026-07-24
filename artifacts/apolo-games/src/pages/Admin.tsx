@@ -1018,8 +1018,9 @@ function PesdbPanel({ adminKey }: { adminKey: string }) {
 // ────────────────────────────────────────────────────────────
 interface AnalyticsData {
   today: number; week: number; total: number;
+  todayIps: number; weekIps: number; totalIps: number;
   byPage: { route: string; views: number }[];
-  daily: { day: string; sessions: number }[];
+  daily: { day: string; sessions: number; unique_ips: number }[];
 }
 const PAGE_LABELS: Record<string, string> = {
   "/": "Início", "/catalogo": "Catálogo", "/jogadores": "Jogadores",
@@ -1030,51 +1031,102 @@ const PAGE_LABELS: Record<string, string> = {
 function AnalyticsPanel({ adminKey }: { adminKey: string }) {
   const [data, setData] = useState<AnalyticsData | null>(null);
   const [loading, setLoading] = useState(true);
-  useEffect(() => {
-    void (async () => {
-      setLoading(true);
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
       const r = await adminFetch("/admin/analytics", adminKey);
-      if (r.ok) setData(await r.json() as AnalyticsData);
+      if (r.ok) { setData(await r.json() as AnalyticsData); setLastUpdated(new Date()); }
+    } finally {
       setLoading(false);
-    })();
+    }
   }, [adminKey]);
 
-  if (loading) return <div className="text-center py-12 text-gray-500">Carregando…</div>;
-  if (!data)   return <div className="text-center py-12 text-gray-500">Erro ao carregar.</div>;
+  useEffect(() => { void load(); }, [load]);
 
-  const maxSessions = Math.max(...data.daily.map(d => d.sessions), 1);
+  // Auto-refresh a cada 60 segundos
+  useEffect(() => {
+    const t = setInterval(() => { void load(); }, 60_000);
+    return () => clearInterval(t);
+  }, [load]);
+
+  if (loading && !data) return <div className="text-center py-12 text-gray-500">Carregando…</div>;
+  if (!data)            return <div className="text-center py-12 text-gray-500">Erro ao carregar.</div>;
+
+  const maxSessions = Math.max(...data.daily.map(d => Math.max(d.sessions, d.unique_ips ?? 0)), 1);
 
   return (
     <div className="space-y-6">
-      <h2 className="text-lg font-bold text-white">Visitas ao App</h2>
-      <div className="grid grid-cols-3 gap-4">
-        {[
-          { label: "Hoje",          value: data.today,  color: "text-green-400"  },
-          { label: "Últimos 7 dias", value: data.week,  color: "text-blue-400"   },
-          { label: "Total",          value: data.total, color: "text-purple-400" },
-        ].map(s => (
-          <div key={s.label} className="bg-gray-900 rounded-xl border border-gray-800 p-5 text-center">
-            <p className={`text-3xl font-bold ${s.color}`}>{s.value.toLocaleString()}</p>
-            <p className="text-xs text-gray-500 mt-1">{s.label}</p>
-          </div>
-        ))}
+      <div className="flex items-center justify-between">
+        <h2 className="text-lg font-bold text-white">Visitas ao App</h2>
+        <div className="flex items-center gap-3">
+          {lastUpdated && (
+            <span className="text-xs text-gray-600">
+              Atualizado {lastUpdated.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}
+            </span>
+          )}
+          <button onClick={() => void load()} disabled={loading}
+            className="text-xs px-3 py-1.5 rounded-lg border border-gray-700 text-gray-400 hover:text-white hover:border-gray-500 disabled:opacity-40 transition-colors">
+            {loading ? "⟳ Atualizando…" : "⟳ Atualizar"}
+          </button>
+        </div>
+      </div>
+
+      {/* Aparelhos únicos por IP (mais confiável) */}
+      <div>
+        <p className="text-xs text-gray-500 uppercase tracking-widest mb-2">Aparelhos únicos (por IP)</p>
+        <div className="grid grid-cols-3 gap-3">
+          {[
+            { label: "Hoje",           value: data.todayIps, color: "text-green-400"  },
+            { label: "Últimos 7 dias", value: data.weekIps,  color: "text-blue-400"   },
+            { label: "Total geral",    value: data.totalIps, color: "text-purple-400" },
+          ].map(s => (
+            <div key={s.label} className="bg-gray-900 rounded-xl border border-gray-800 p-4 text-center">
+              <p className={`text-3xl font-bold ${s.color}`}>{s.value.toLocaleString()}</p>
+              <p className="text-xs text-gray-500 mt-1">{s.label}</p>
+            </div>
+          ))}
+        </div>
+        <p className="text-xs text-gray-600 mt-1.5">Conta aparelhos pelo endereço de rede (IP). Mais próximo de "pessoas únicas".</p>
+      </div>
+
+      {/* Sessões (localStorage) */}
+      <div>
+        <p className="text-xs text-gray-500 uppercase tracking-widest mb-2">Sessões (navegador)</p>
+        <div className="grid grid-cols-3 gap-3">
+          {[
+            { label: "Hoje",           value: data.today, color: "text-green-400/60"  },
+            { label: "Últimos 7 dias", value: data.week,  color: "text-blue-400/60"   },
+            { label: "Total geral",    value: data.total, color: "text-purple-400/60" },
+          ].map(s => (
+            <div key={s.label} className="bg-gray-900/50 rounded-xl border border-gray-800/50 p-4 text-center">
+              <p className={`text-2xl font-bold ${s.color}`}>{s.value.toLocaleString()}</p>
+              <p className="text-xs text-gray-600 mt-1">{s.label}</p>
+            </div>
+          ))}
+        </div>
+        <p className="text-xs text-gray-600 mt-1.5">Conta sessões únicas salvas no navegador. Pode inflar se o mesmo aparelho abrir em dois apps (ex: WhatsApp + Chrome).</p>
       </div>
 
       {data.daily.length > 0 && (
         <div className="bg-gray-900 rounded-xl border border-gray-800 p-4">
-          <h3 className="text-sm font-semibold text-gray-300 mb-4">Sessões — últimos 7 dias</h3>
+          <h3 className="text-sm font-semibold text-gray-300 mb-4">Aparelhos por dia — últimos 7 dias</h3>
           <div className="space-y-2">
-            {data.daily.map(d => (
-              <div key={d.day} className="flex items-center gap-3">
-                <span className="text-xs text-gray-500 w-24 flex-shrink-0 font-mono">
-                  {new Date(d.day + "T12:00:00Z").toLocaleDateString("pt-BR", { weekday: "short", day: "numeric", month: "numeric" })}
-                </span>
-                <div className="flex-1 bg-gray-800 rounded-full h-2">
-                  <div className="bg-green-500 h-2 rounded-full transition-all" style={{ width: `${(d.sessions / maxSessions) * 100}%` }} />
+            {data.daily.map(d => {
+              const val = d.unique_ips ?? d.sessions;
+              return (
+                <div key={d.day} className="flex items-center gap-3">
+                  <span className="text-xs text-gray-500 w-24 flex-shrink-0 font-mono">
+                    {new Date(d.day + "T12:00:00Z").toLocaleDateString("pt-BR", { weekday: "short", day: "numeric", month: "numeric" })}
+                  </span>
+                  <div className="flex-1 bg-gray-800 rounded-full h-2">
+                    <div className="bg-green-500 h-2 rounded-full transition-all" style={{ width: `${(val / maxSessions) * 100}%` }} />
+                  </div>
+                  <span className="text-xs text-gray-400 w-6 text-right font-mono">{val}</span>
                 </div>
-                <span className="text-xs text-gray-400 w-6 text-right font-mono">{d.sessions}</span>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -1082,7 +1134,7 @@ function AnalyticsPanel({ adminKey }: { adminKey: string }) {
       {data.byPage.length > 0 && (
         <div className="bg-gray-900 rounded-xl border border-gray-800 overflow-hidden">
           <div className="px-4 py-3 border-b border-gray-800">
-            <h3 className="text-sm font-semibold text-gray-300">Páginas mais acessadas (total de visitas)</h3>
+            <h3 className="text-sm font-semibold text-gray-300">Páginas mais acessadas</h3>
           </div>
           <table className="w-full text-sm">
             <tbody className="divide-y divide-gray-800/50">
