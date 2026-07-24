@@ -1,4 +1,4 @@
-import React, { useState, useRef, useCallback } from "react";
+import React, { useState, useRef, useCallback, useEffect } from "react";
 import {
   useGetPlayers, useGetFormations, useAnalyzeTeam,
   getGetPlayersQueryKey, getGetFormationsQueryKey,
@@ -10,7 +10,10 @@ import { Badge } from "@/components/ui/badge";
 import {
   Loader2, Plus, X, BrainCircuit, Camera, Volume2, VolumeX,
   Swords, Shield, Map, Star, AlertTriangle, ChevronRight,
+  MessageCircle, Send, Mic, MicOff,
 } from "lucide-react";
+import { useVoiceInput } from "@/hooks/use-voice-input";
+import { useAuth } from "@/context/AuthContext";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { useDebounce } from "@/hooks/use-debounce";
@@ -642,14 +645,78 @@ function TTSButton({ text, tts }: { text: string; tts: ReturnType<typeof useTTS>
   );
 }
 
+// ── Chat message type ─────────────────────────────────────────────────────────
+interface ChatMessage { role: "user" | "model"; text: string; isGreeting?: boolean; }
+
 // ── Main page ─────────────────────────────────────────────────────────────────
 export default function Analise() {
+  const { user } = useAuth();
   const [selectedPlayers, setSelectedPlayers] = useState<Player[]>([]);
   const [formation, setFormation] = useState<string>("");
   const [pickerOpen, setPickerOpen]       = useState(false);
   const [pickerSearch, setPickerSearch]   = useState("");
   const [screenshotOpen, setScreenshotOpen] = useState(false);
   const tts = useTTS();
+
+  // ── Chat state ─────────────────────────────────────────────────────────────
+  const [chatOpen, setChatOpen]         = useState(false);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [chatInput, setChatInput]       = useState("");
+  const [chatLoading, setChatLoading]   = useState(false);
+  const chatEndRef                      = useRef<HTMLDivElement>(null);
+
+  // Auto-scroll ao final quando chegam novas mensagens
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [chatMessages, chatLoading]);
+
+  // Hook de voz para o chat
+  const voiceChat = useVoiceInput(useCallback((transcript: string) => {
+    setChatInput(prev => (prev.trim() ? `${prev} ${transcript}` : transcript));
+  }, []));
+
+  function openChat() {
+    const firstName = (user as { name?: string; username?: string } | null)?.name?.split(" ")[0]
+                   ?? (user as { name?: string; username?: string } | null)?.username
+                   ?? "";
+    const greeting = `E aí${firstName ? `, ${firstName}` : ""}! Você montou${formation ? ` um ${formation}` : " um time"} com ${selectedPlayers.length} jogador${selectedPlayers.length !== 1 ? "es" : ""}. Me conta — qual é o problema? Tá tomando gol, não faz gols, não segura resultado?`;
+    setChatMessages([{ role: "model", text: greeting, isGreeting: true }]);
+    setChatOpen(true);
+  }
+
+  async function sendChatMessage() {
+    const message = chatInput.trim();
+    if (!message || chatLoading) return;
+    setChatInput("");
+    voiceChat.stop();
+
+    const userMsg: ChatMessage = { role: "user", text: message };
+    setChatMessages(prev => [...prev, userMsg]);
+    setChatLoading(true);
+
+    try {
+      const history = chatMessages
+        .filter(m => !m.isGreeting)
+        .map(m => ({ role: m.role, text: m.text }));
+      const resp = await fetch(api("/teams/chat"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          playerIds: selectedPlayers.map(p => p.id),
+          formation,
+          history,
+          message,
+          userName: (user as { name?: string; username?: string } | null)?.username,
+        }),
+      });
+      const data = await resp.json() as { response?: string; error?: string };
+      setChatMessages(prev => [...prev, { role: "model", text: data.response ?? "Tive um problema. Tenta de novo." }]);
+    } catch {
+      setChatMessages(prev => [...prev, { role: "model", text: "Erro na conexão. Tenta de novo." }]);
+    } finally {
+      setChatLoading(false);
+    }
+  }
 
   const { data: formations } = useGetFormations({
     query: { queryKey: getGetFormationsQueryKey() },
@@ -826,6 +893,16 @@ export default function Analise() {
                 ) : (
                   <><BrainCircuit className="w-5 h-5 mr-2" /> Analisar com IA</>
                 )}
+              </Button>
+              {/* Botão de chat — abre conversa com APOLO */}
+              <Button
+                variant="outline"
+                className="w-full font-bold border-primary/30 text-primary hover:bg-primary/5"
+                size="lg"
+                onClick={openChat}
+                disabled={selectedPlayers.length === 0}
+              >
+                <MessageCircle className="w-5 h-5 mr-2" /> Conversar com APOLO
               </Button>
               {analyzeTeam.isPending && (
                 <p className="text-xs text-center text-muted-foreground animate-pulse">
@@ -1068,6 +1145,84 @@ export default function Analise() {
           )}
         </div>
       </div>
+
+      {/* ── Chat com APOLO ───────────────────────────────────────────────── */}
+      {chatOpen && (
+        <div className="bg-card border border-primary/30 rounded-xl overflow-hidden shadow-[0_0_24px_rgba(34,197,94,0.12)]">
+          {/* Header */}
+          <div className="bg-primary/8 border-b border-primary/20 px-5 py-3 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <MessageCircle className="w-4 h-4 text-primary" />
+              <h3 className="font-black text-sm uppercase tracking-widest text-primary">Chat com APOLO</h3>
+            </div>
+            <button
+              onClick={() => setChatOpen(false)}
+              className="text-muted-foreground hover:text-white text-xl leading-none transition-colors"
+              aria-label="Fechar chat"
+            >×</button>
+          </div>
+
+          {/* Messages */}
+          <div className="p-4 space-y-3 max-h-80 overflow-y-auto">
+            {chatMessages.map((msg, i) => (
+              <div key={i} className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
+                <div className={`max-w-[82%] px-4 py-2.5 rounded-2xl text-sm leading-relaxed ${
+                  msg.role === "user"
+                    ? "bg-primary text-black font-medium rounded-br-sm"
+                    : "bg-gray-800/80 text-gray-100 rounded-bl-sm border border-gray-700/40"
+                }`}>
+                  {msg.text}
+                </div>
+              </div>
+            ))}
+            {chatLoading && (
+              <div className="flex justify-start">
+                <div className="bg-gray-800/80 border border-gray-700/40 px-4 py-2.5 rounded-2xl rounded-bl-sm">
+                  <Loader2 className="w-4 h-4 animate-spin text-primary" />
+                </div>
+              </div>
+            )}
+            <div ref={chatEndRef} />
+          </div>
+
+          {/* Input */}
+          <div className="border-t border-card-border p-3 flex items-center gap-2">
+            {voiceChat.supported && (
+              <button
+                onClick={voiceChat.listening ? voiceChat.stop : voiceChat.start}
+                className={`p-2 rounded-lg transition-colors flex-shrink-0 ${
+                  voiceChat.listening
+                    ? "text-red-400 bg-red-500/10 hover:bg-red-500/15"
+                    : "text-muted-foreground hover:text-white hover:bg-white/5"
+                }`}
+                title={voiceChat.listening ? "Parar microfone" : "Falar"}
+              >
+                {voiceChat.listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+              </button>
+            )}
+            <input
+              value={chatInput}
+              onChange={e => setChatInput(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  void sendChatMessage();
+                }
+              }}
+              placeholder={voiceChat.interim || "Descreve o problema do teu time…"}
+              className="flex-1 bg-background border border-card-border rounded-lg px-3 py-2 text-sm text-white placeholder-muted-foreground focus:outline-none focus:border-primary/50 transition-colors"
+            />
+            <button
+              onClick={() => void sendChatMessage()}
+              disabled={!chatInput.trim() || chatLoading}
+              className="p-2 bg-primary hover:bg-primary/90 disabled:opacity-40 text-black rounded-lg transition-colors flex-shrink-0"
+              title="Enviar"
+            >
+              <Send className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Screenshot modal */}
       <ScreenshotUploadModal

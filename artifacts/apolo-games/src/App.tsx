@@ -19,7 +19,9 @@ import Dicionario from '@/pages/Dicionario';
 import Configuracoes from '@/pages/Configuracoes';
 import Admin from '@/pages/Admin';
 import SugerirCarta from '@/pages/SugerirCarta';
+import Feedback from '@/pages/Feedback';
 import { AuthProvider } from '@/context/AuthContext';
+import { useAnalytics } from '@/hooks/use-analytics';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -31,6 +33,7 @@ const queryClient = new QueryClient({
 });
 
 function Router() {
+  useAnalytics(); // registra page view a cada mudança de rota
   return (
     <Switch>
       {/* Admin route — outside main Layout, no sidebar */}
@@ -40,6 +43,7 @@ function Router() {
           <Switch>
             <Route path="/" component={Home} />
             <Route path="/sugerir" component={SugerirCarta} />
+            <Route path="/feedback" component={Feedback} />
             <Route path="/catalogo" component={Catalogo} />
             <Route path="/jogadores" component={Jogadores} />
             <Route path="/gerentes" component={Gerentes} />

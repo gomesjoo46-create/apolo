@@ -11,11 +11,15 @@ import suggestionsRouter from "./suggestions";
 import managerSuggestionsRouter from "./manager-suggestions";
 import cardsRouter from "./cards";
 import ttsRouter from "./tts";
+import analyticsRouter from "./analytics";
+import feedbackRouter from "./feedback";
 
 const router: IRouter = Router();
 
 router.use(healthRouter);
 router.use(authRouter);
+router.use(analyticsRouter);
+router.use(feedbackRouter);
 router.use(suggestionsRouter);
 router.use(managerSuggestionsRouter);
 router.use(cardsRouter);

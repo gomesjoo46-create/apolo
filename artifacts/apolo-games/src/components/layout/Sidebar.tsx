@@ -13,6 +13,7 @@ import {
   Settings,
   ShieldAlert,
   Lightbulb,
+  MessageSquarePlus,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -28,6 +29,7 @@ const NAV_ITEMS = [
   { path: "/dicionario", label: "Dicionário", icon: BookA },
   { path: "/configuracoes", label: "Configurações", icon: Settings },
   { path: "/sugerir", label: "Sugerir Carta", icon: Lightbulb },
+  { path: "/feedback", label: "Feedback", icon: MessageSquarePlus },
 ];
 
 interface SidebarProps {

@@ -519,4 +519,92 @@ Return ONLY the JSON object.`;
   }
 });
 
+// ── POST /api/teams/chat — conversa tática multi-turno com APOLO ─────────────
+router.post("/teams/chat", async (req, res): Promise<void> => {
+  const { playerIds, formation, history, message, userName } = req.body as {
+    playerIds?: number[];
+    formation?: string;
+    history?: { role: "user" | "model"; text: string }[];
+    message?: string;
+    userName?: string;
+  };
+
+  if (!Array.isArray(playerIds) || !message?.trim()) {
+    res.status(400).json({ error: "playerIds e message são obrigatórios" });
+    return;
+  }
+
+  // Carrega dados reais dos jogadores do banco
+  const players = (await Promise.all(
+    playerIds.slice(0, 11).map(id =>
+      db
+        .select({
+          name:         playersTable.name,
+          position:     playersTable.position,
+          overall:      playerCardsTable.overall,
+          playingStyle: playerCardsTable.playingStyle,
+        })
+        .from(playersTable)
+        .leftJoin(
+          playerCardsTable,
+          and(
+            eq(playerCardsTable.playerId, playersTable.id),
+            eq(playerCardsTable.variant, "Base"),
+          ),
+        )
+        .where(eq(playersTable.id, id))
+        .limit(1)
+        .then(r => r[0] ?? null),
+    ),
+  )).filter(Boolean);
+
+  const playerList = players
+    .map(p => {
+      const style = p.playingStyle?.trim() || "—";
+      return `  - ${p.name} (${p.position}) [${style}]: OVR ${p.overall ?? "?"}`;
+    })
+    .join("\n");
+
+  const knowledgeContext = buildKnowledgeContext();
+
+  const systemInstruction = `Você é APOLO. Está conversando com ${userName?.trim() || "o jogador"} sobre o time dele no eFootball.
+
+TIME ATUAL:
+Formação: ${formation || "não definida"}
+Jogadores (posição [estilo]):
+${playerList || "  (nenhum jogador selecionado)"}
+
+${knowledgeContext}
+
+REGRA CRÍTICA — estilos:
+Os estilos entre colchetes são os ÚNICOS confirmados. Se o estilo é "—", não assuma nada.
+Só mencione "dois Destruidores", "Lateral Ofensivo" etc. se os dados confirmarem.
+
+Comportamento:
+- Tom de quem joga muito. Direto, frases curtas, sem artificialismo.
+- Quando o problema é claro, dê a solução concreta (posição, estilo, formação).
+- Se descrito um sintoma (tomando gols, não faz gols, não segura resultado), identifique a causa tática com base nos dados reais.
+- Faça uma pergunta quando precisar de mais contexto.
+- Máximo de 3-4 frases por resposta.`;
+
+  const contents = [
+    ...(history ?? []).map(m => ({ role: m.role, parts: [{ text: m.text }] })),
+    { role: "user" as const, parts: [{ text: message.trim() }] },
+  ];
+
+  try {
+    const raw = await ai.models.generateContent({
+      model: "gemini-2.0-flash",
+      config: { systemInstruction, maxOutputTokens: 512, temperature: 0.75 },
+      contents,
+    });
+    const text = (raw.candidates?.[0]?.content?.parts?.[0] as { text?: string })?.text?.trim()
+      ?? "Tive um problema na resposta. Tenta de novo.";
+    res.json({ response: text });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Unknown";
+    res.status(500).json({ error: `Chat error: ${msg}` });
+  }
+});
+
 export default router;

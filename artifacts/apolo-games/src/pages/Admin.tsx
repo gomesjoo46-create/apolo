@@ -1014,6 +1014,134 @@ function PesdbPanel({ adminKey }: { adminKey: string }) {
 }
 
 // ────────────────────────────────────────────────────────────
+// Analytics panel
+// ────────────────────────────────────────────────────────────
+interface AnalyticsData {
+  today: number; week: number; total: number;
+  byPage: { route: string; views: number }[];
+  daily: { day: string; sessions: number }[];
+}
+const PAGE_LABELS: Record<string, string> = {
+  "/": "Início", "/catalogo": "Catálogo", "/jogadores": "Jogadores",
+  "/gerentes": "Gerentes", "/analise": "Análise de Time", "/ficha": "Ficha",
+  "/formacoes": "Formações", "/comparador": "Comparador", "/dicionario": "Dicionário",
+  "/sugerir": "Sugerir Carta", "/feedback": "Feedback", "/configuracoes": "Configurações",
+};
+function AnalyticsPanel({ adminKey }: { adminKey: string }) {
+  const [data, setData] = useState<AnalyticsData | null>(null);
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    void (async () => {
+      setLoading(true);
+      const r = await adminFetch("/admin/analytics", adminKey);
+      if (r.ok) setData(await r.json() as AnalyticsData);
+      setLoading(false);
+    })();
+  }, [adminKey]);
+
+  if (loading) return <div className="text-center py-12 text-gray-500">Carregando…</div>;
+  if (!data)   return <div className="text-center py-12 text-gray-500">Erro ao carregar.</div>;
+
+  const maxSessions = Math.max(...data.daily.map(d => d.sessions), 1);
+
+  return (
+    <div className="space-y-6">
+      <h2 className="text-lg font-bold text-white">Visitas ao App</h2>
+      <div className="grid grid-cols-3 gap-4">
+        {[
+          { label: "Hoje",          value: data.today,  color: "text-green-400"  },
+          { label: "Últimos 7 dias", value: data.week,  color: "text-blue-400"   },
+          { label: "Total",          value: data.total, color: "text-purple-400" },
+        ].map(s => (
+          <div key={s.label} className="bg-gray-900 rounded-xl border border-gray-800 p-5 text-center">
+            <p className={`text-3xl font-bold ${s.color}`}>{s.value.toLocaleString()}</p>
+            <p className="text-xs text-gray-500 mt-1">{s.label}</p>
+          </div>
+        ))}
+      </div>
+
+      {data.daily.length > 0 && (
+        <div className="bg-gray-900 rounded-xl border border-gray-800 p-4">
+          <h3 className="text-sm font-semibold text-gray-300 mb-4">Sessões — últimos 7 dias</h3>
+          <div className="space-y-2">
+            {data.daily.map(d => (
+              <div key={d.day} className="flex items-center gap-3">
+                <span className="text-xs text-gray-500 w-24 flex-shrink-0 font-mono">
+                  {new Date(d.day + "T12:00:00Z").toLocaleDateString("pt-BR", { weekday: "short", day: "numeric", month: "numeric" })}
+                </span>
+                <div className="flex-1 bg-gray-800 rounded-full h-2">
+                  <div className="bg-green-500 h-2 rounded-full transition-all" style={{ width: `${(d.sessions / maxSessions) * 100}%` }} />
+                </div>
+                <span className="text-xs text-gray-400 w-6 text-right font-mono">{d.sessions}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {data.byPage.length > 0 && (
+        <div className="bg-gray-900 rounded-xl border border-gray-800 overflow-hidden">
+          <div className="px-4 py-3 border-b border-gray-800">
+            <h3 className="text-sm font-semibold text-gray-300">Páginas mais acessadas (total de visitas)</h3>
+          </div>
+          <table className="w-full text-sm">
+            <tbody className="divide-y divide-gray-800/50">
+              {data.byPage.map(p => (
+                <tr key={p.route} className="hover:bg-gray-900/60 transition-colors">
+                  <td className="px-4 py-2.5 text-gray-300">{PAGE_LABELS[p.route] ?? p.route}</td>
+                  <td className="px-4 py-2.5 text-gray-600 font-mono text-xs">{p.route}</td>
+                  <td className="px-4 py-2.5 text-right text-green-400 font-bold">{p.views}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ────────────────────────────────────────────────────────────
+// User Feedback panel
+// ────────────────────────────────────────────────────────────
+interface UserFeedbackItem { id: number; textContent: string; createdAt: string; }
+
+function UserFeedbackPanel({ adminKey }: { adminKey: string }) {
+  const [items, setItems] = useState<UserFeedbackItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    void (async () => {
+      setLoading(true);
+      const r = await adminFetch("/admin/feedback", adminKey);
+      if (r.ok) { const d = await r.json() as { feedback?: UserFeedbackItem[] }; setItems(d.feedback ?? []); }
+      setLoading(false);
+    })();
+  }, [adminKey]);
+
+  if (loading) return <div className="text-center py-12 text-gray-500">Carregando…</div>;
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between">
+        <h2 className="text-lg font-bold text-white">Feedback dos Usuários</h2>
+        <span className="text-sm text-gray-500">{items.length} mensagem{items.length !== 1 ? "s" : ""}</span>
+      </div>
+      {items.length === 0 ? (
+        <div className="text-center py-12 text-gray-500">Nenhum feedback ainda.</div>
+      ) : (
+        <div className="space-y-3">
+          {items.map(item => (
+            <div key={item.id} className="bg-gray-900 border border-gray-800 rounded-xl p-4 space-y-2">
+              <p className="text-sm text-white leading-relaxed whitespace-pre-wrap">{item.textContent}</p>
+              <p className="text-xs text-gray-600">{new Date(item.createdAt).toLocaleString("pt-BR")}</p>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ────────────────────────────────────────────────────────────
 // Main Admin page
 // ────────────────────────────────────────────────────────────
 export default function Admin() {
@@ -1021,7 +1149,7 @@ export default function Admin() {
     const stored = getStoredKey();
     return stored || null;
   });
-  const [tab, setTab] = useState<"sync" | "players" | "suggestions" | "managers" | "pesdb">("sync");
+  const [tab, setTab] = useState<"sync" | "players" | "suggestions" | "managers" | "pesdb" | "analytics" | "feedback">("sync");
   const [stats, setStats] = useState<{ totalPlayers: number; totalCards: number } | null>(null);
   const [players, setPlayers] = useState<AdminPlayer[]>([]);
   const [total, setTotal] = useState(0);
@@ -1101,7 +1229,7 @@ export default function Admin() {
       {/* Tabs */}
       <div className="border-b border-gray-800 px-6">
         <div className="flex gap-1">
-          {([["sync", "Sincronização"], ["players", "Jogadores & Cartas"], ["suggestions", "Sugestões"], ["managers", "Técnicos"], ["pesdb", "Import pesdb"]] as const).map(([k, label]) => (
+          {([["sync", "Sincronização"], ["players", "Jogadores & Cartas"], ["suggestions", "Sugestões de Carta"], ["managers", "Técnicos"], ["pesdb", "Import pesdb"], ["analytics", "📊 Analytics"], ["feedback", "💬 Feedback"]] as const).map(([k, label]) => (
             <button key={k} onClick={() => setTab(k)}
               className={`px-4 py-3 text-sm font-medium border-b-2 transition-colors ${tab === k ? "border-green-500 text-green-400" : "border-transparent text-gray-500 hover:text-gray-300"}`}>
               {label}
@@ -1119,6 +1247,8 @@ export default function Admin() {
         {tab === "suggestions" && <SugestoesPanel adminKey={key} />}
         {tab === "managers" && <ManagerSugestoesPanel adminKey={key} />}
         {tab === "pesdb" && <PesdbPanel adminKey={key} />}
+        {tab === "analytics" && <AnalyticsPanel adminKey={key} />}
+        {tab === "feedback" && <UserFeedbackPanel adminKey={key} />}
 
         {tab === "players" && (
           <div className="space-y-4">
