@@ -70,10 +70,12 @@ interface ExtractedPlayer { name: string; position: string; }
 // Qualidade consistente em qualquer dispositivo (Neural2-C, voz masculina natural).
 
 function useTTS() {
-  const [loading, setLoading]   = useState(false); // buscando áudio no backend
-  const [playing, setPlaying]   = useState(false); // HTMLAudio tocando
+  const [loading, setLoading]   = useState(false);
+  const [playing, setPlaying]   = useState(false);
   const [error, setError]       = useState<string | null>(null);
+  const [speed, setSpeedState]  = useState<1 | 1.5 | 2>(1);
   const audioRef                = useRef<HTMLAudioElement | null>(null);
+  const speedRef                = useRef<1 | 1.5 | 2>(1);
 
   const stop = useCallback(() => {
     if (audioRef.current) {
@@ -85,6 +87,12 @@ function useTTS() {
     setPlaying(false);
   }, []);
 
+  const setSpeed = useCallback((s: 1 | 1.5 | 2) => {
+    speedRef.current = s;
+    setSpeedState(s);
+    if (audioRef.current) audioRef.current.playbackRate = s;
+  }, []);
+
   const speak = useCallback(async (text: string) => {
     stop();
     setError(null);
@@ -94,7 +102,6 @@ function useTTS() {
       const resp = await fetch(api("/tts"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        // Backend limita em 5000 chars internamente; fatia aqui por segurança
         body: JSON.stringify({ text: text.slice(0, 4800) }),
       });
 
@@ -106,6 +113,7 @@ function useTTS() {
       const { audioContent } = await resp.json() as { audioContent: string };
 
       const audio = new Audio(`data:audio/mpeg;base64,${audioContent}`);
+      audio.playbackRate = speedRef.current;
       audioRef.current = audio;
 
       audio.onplaying = () => { setLoading(false); setPlaying(true); };
@@ -123,10 +131,9 @@ function useTTS() {
     }
   }, [stop]);
 
-  // Aliases para compatibilidade com TTSButton existente
   const speaking = playing;
   const active   = loading || playing;
-  return { speak, stop, speaking, loading, active, supported: true, error, noVoiceWarning: false };
+  return { speak, stop, speaking, loading, active, supported: true, error, noVoiceWarning: false, speed, setSpeed };
 }
 
 // ── Tactical Pitch SVG — zona de atuação APOLO ───────────────────────────────
@@ -636,24 +643,40 @@ function AnalysisSection({
 
 // ── TTS button ────────────────────────────────────────────────────────────────
 function TTSButton({ text, tts }: { text: string; tts: ReturnType<typeof useTTS> }) {
+  const speeds: (1 | 1.5 | 2)[] = [1, 1.5, 2];
   return (
-    <button
-      onClick={() => tts.active ? tts.stop() : tts.speak(text)}
-      disabled={tts.loading && !tts.speaking}
-      className={`flex items-center gap-2 text-xs font-bold px-3 py-2 rounded-lg border transition-all disabled:opacity-60 ${
-        tts.active
-          ? "border-primary/50 bg-primary/10 text-primary"
-          : "border-card-border text-muted-foreground hover:border-primary/40 hover:text-white"
-      }`}
-    >
-      {tts.loading ? (
-        <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Preparando…</>
-      ) : tts.speaking ? (
-        <><VolumeX className="w-3.5 h-3.5" /> Parar Leitura</>
-      ) : (
-        <><Volume2 className="w-3.5 h-3.5" /> Ouvir Análise</>
-      )}
-    </button>
+    <div className="flex items-center gap-1.5 flex-wrap">
+      <button
+        onClick={() => tts.active ? tts.stop() : tts.speak(text)}
+        disabled={tts.loading && !tts.speaking}
+        className={`flex items-center gap-2 text-xs font-bold px-3 py-2 rounded-lg border transition-all disabled:opacity-60 ${
+          tts.active
+            ? "border-primary/50 bg-primary/10 text-primary"
+            : "border-card-border text-muted-foreground hover:border-primary/40 hover:text-white"
+        }`}
+      >
+        {tts.loading ? (
+          <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Preparando…</>
+        ) : tts.speaking ? (
+          <><VolumeX className="w-3.5 h-3.5" /> Parar</>
+        ) : (
+          <><Volume2 className="w-3.5 h-3.5" /> Ouvir</>
+        )}
+      </button>
+      {speeds.map(s => (
+        <button
+          key={s}
+          onClick={() => tts.setSpeed(s)}
+          className={`text-xs px-2 py-2 rounded-lg border font-mono font-bold transition-all ${
+            tts.speed === s
+              ? "border-primary/50 bg-primary/10 text-primary"
+              : "border-card-border text-muted-foreground hover:border-primary/40 hover:text-white"
+          }`}
+        >
+          {s}x
+        </button>
+      ))}
+    </div>
   );
 }
 
