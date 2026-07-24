@@ -719,11 +719,11 @@ export default function Analise() {
         .filter(m => !m.isGreeting)
         .map(m => ({ role: m.role, text: m.text }));
 
-      // Fluxo de print: monta contexto de jogadores a partir dos dados da análise
+      // Fluxo de print: monta contexto de jogadores com estilos confirmados do banco
       const isScreenshotMode = selectedPlayers.length === 0 && !!screenshotAnalysis;
       const playerContext = isScreenshotMode && screenshotAnalysis?.players?.length
         ? screenshotAnalysis.players
-            .map(p => `  - ${p.name} (${p.position}): OVR ${p.overall ?? "?"}`)
+            .map(p => `  - ${p.name} (${p.position}): OVR ${p.overall ?? "?"}${p.playingStyle ? ` [${p.playingStyle}]` : " [estilo: NÃO CONFIRMADO]"}`)
             .join("\n")
         : undefined;
 
@@ -792,7 +792,7 @@ export default function Analise() {
 
   // ── Screenshot analysis handler ───────────────────────────────────────────
   // Called when the screenshot modal returns a full AnalysisResult from Gemini.
-  // No DB lookup — AI reads everything from the image.
+  // Saves state, then automatically opens the chat with an AI-generated greeting.
   function handleImageAnalyzed(
     result: AnalysisResult,
     previewUrl: string | null,
@@ -805,6 +805,53 @@ export default function Analise() {
     setScreenshotMimeType(imageMimeType);
     if (result.formation) setFormation(result.formation);
     tts.stop();
+    // Abre o chat automaticamente com greeting gerado pela IA
+    void openChatAfterAnalysis(result, imageBase64, imageMimeType);
+  }
+
+  // Abre o chat após print e busca o primeiro greeting da IA
+  async function openChatAfterAnalysis(
+    result: AnalysisResult,
+    imageBase64: string | null,
+    imageMimeType: string | null,
+  ) {
+    const firstName = (user as { name?: string; username?: string } | null)?.name?.split(" ")[0]
+                   ?? (user as { name?: string; username?: string } | null)?.username
+                   ?? "";
+
+    // Monta contexto de jogadores com estilos confirmados do banco
+    const playerContext = result.players?.length
+      ? result.players
+          .map(p => `  - ${p.name} (${p.position}): OVR ${p.overall ?? "?"}${p.playingStyle ? ` [${p.playingStyle}]` : " [estilo: NÃO CONFIRMADO]"}`)
+          .join("\n")
+      : undefined;
+
+    setChatMessages([]);
+    setChatOpen(true);
+    setChatLoading(true);
+
+    try {
+      const resp = await fetch(api("/teams/chat"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          playerIds: [],
+          formation: result.formation || "",
+          history: [],
+          message: "__APOLO_INIT__",
+          userName: firstName || undefined,
+          ...(playerContext ? { playerContext } : {}),
+          ...(imageBase64 ? { imageBase64, imageMimeType: imageMimeType ?? "image/jpeg" } : {}),
+        }),
+      });
+      const data = await resp.json() as { response?: string; error?: string };
+      const greeting = data.response ?? `E aí${firstName ? `, ${firstName}` : ""}! Tô vendo o seu time. Me conta o problema.`;
+      setChatMessages([{ role: "model", text: greeting, isGreeting: true }]);
+    } catch {
+      setChatMessages([{ role: "model", text: `E aí${firstName ? `, ${firstName}` : ""}! Tô vendo o seu time. Me conta o problema.`, isGreeting: true }]);
+    } finally {
+      setChatLoading(false);
+    }
   }
 
   function handleAnalyze() {
