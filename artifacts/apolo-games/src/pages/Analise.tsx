@@ -407,7 +407,7 @@ function ScreenshotUploadModal({
 }: {
   open: boolean;
   onClose: () => void;
-  onAnalyzed: (result: AnalysisResult) => void;
+  onAnalyzed: (result: AnalysisResult, previewUrl: string | null) => void;
 }) {
   const [dragging, setDragging] = useState(false);
   const [loading, setLoading]   = useState(false);
@@ -425,7 +425,8 @@ function ScreenshotUploadModal({
 
   function fullReset() {
     reset();
-    if (previewUrl) { URL.revokeObjectURL(previewUrl); }
+    // Não revogar aqui — o pai pode ainda estar exibindo a imagem.
+    // O browser libera quando a página for descarregada.
     setPreviewUrl(null);
   }
 
@@ -485,7 +486,7 @@ function ScreenshotUploadModal({
 
   function confirm() {
     if (!ready) return;
-    onAnalyzed(ready);
+    onAnalyzed(ready, previewUrl); // passa o preview para o pai fixar
     onClose();
     fullReset();
   }
@@ -656,6 +657,7 @@ export default function Analise() {
   const [pickerOpen, setPickerOpen]       = useState(false);
   const [pickerSearch, setPickerSearch]   = useState("");
   const [screenshotOpen, setScreenshotOpen] = useState(false);
+  const [screenshotPreviewUrl, setScreenshotPreviewUrl] = useState<string | null>(null);
   const tts = useTTS();
 
   // ── Chat state ─────────────────────────────────────────────────────────────
@@ -679,7 +681,12 @@ export default function Analise() {
     const firstName = (user as { name?: string; username?: string } | null)?.name?.split(" ")[0]
                    ?? (user as { name?: string; username?: string } | null)?.username
                    ?? "";
-    const greeting = `E aí${firstName ? `, ${firstName}` : ""}! Você montou${formation ? ` um ${formation}` : " um time"} com ${selectedPlayers.length} jogador${selectedPlayers.length !== 1 ? "es" : ""}. Me conta — qual é o problema? Tá tomando gol, não faz gols, não segura resultado?`;
+    const isScreenshotMode = selectedPlayers.length === 0 && !!screenshotAnalysis;
+    const formacaoInfo = formation || screenshotAnalysis?.formation || "não definida";
+    const playerCount = isScreenshotMode
+      ? (screenshotAnalysis?.players?.length ?? 0)
+      : selectedPlayers.length;
+    const greeting = `E aí${firstName ? `, ${firstName}` : ""}! Você${isScreenshotMode ? " enviou um print com" : " montou"} um ${formacaoInfo} com ${playerCount} jogador${playerCount !== 1 ? "es" : ""}. Me conta — qual é o problema? Tá tomando gol, não faz gols, não segura resultado?`;
     setChatMessages([{ role: "model", text: greeting, isGreeting: true }]);
     setChatOpen(true);
   }
@@ -698,15 +705,25 @@ export default function Analise() {
       const history = chatMessages
         .filter(m => !m.isGreeting)
         .map(m => ({ role: m.role, text: m.text }));
+
+      // Fluxo de print: monta contexto de jogadores a partir dos dados da análise
+      const isScreenshotMode = selectedPlayers.length === 0 && !!screenshotAnalysis;
+      const playerContext = isScreenshotMode && screenshotAnalysis?.players?.length
+        ? screenshotAnalysis.players
+            .map(p => `  - ${p.name} (${p.position}): OVR ${p.overall ?? "?"}`)
+            .join("\n")
+        : undefined;
+
       const resp = await fetch(api("/teams/chat"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           playerIds: selectedPlayers.map(p => p.id),
-          formation,
+          formation: formation || screenshotAnalysis?.formation || "",
           history,
           message,
           userName: (user as { name?: string; username?: string } | null)?.username,
+          ...(playerContext ? { playerContext } : {}),
         }),
       });
       const data = await resp.json() as { response?: string; error?: string };
@@ -727,6 +744,9 @@ export default function Analise() {
   const [screenshotAnalysis, setScreenshotAnalysis] = useState<AnalysisResult | null>(null);
   const analysis: AnalysisResult | undefined = screenshotAnalysis ?? (analyzeTeam.data as AnalysisResult | undefined);
   const aiAnalysis = analysis?.aiAnalysis ?? null;
+
+  // Indica se o chat tem contexto suficiente (jogadores manuais ou análise de print)
+  const canChat = selectedPlayers.length > 0 || !!screenshotAnalysis;
 
   // ── TTS text assembly ─────────────────────────────────────────────────────
   const ttsText = aiAnalysis
@@ -756,8 +776,9 @@ export default function Analise() {
   // ── Screenshot analysis handler ───────────────────────────────────────────
   // Called when the screenshot modal returns a full AnalysisResult from Gemini.
   // No DB lookup — AI reads everything from the image.
-  function handleImageAnalyzed(result: AnalysisResult) {
+  function handleImageAnalyzed(result: AnalysisResult, previewUrl: string | null) {
     setScreenshotAnalysis(result);
+    setScreenshotPreviewUrl(previewUrl); // mantém o print visível no relatório
     // Auto-apply detected formation to the formation selector
     if (result.formation) setFormation(result.formation);
     tts.stop();
@@ -900,7 +921,7 @@ export default function Analise() {
                 className="w-full font-bold border-primary/30 text-primary hover:bg-primary/5"
                 size="lg"
                 onClick={openChat}
-                disabled={selectedPlayers.length === 0}
+                disabled={!canChat}
               >
                 <MessageCircle className="w-5 h-5 mr-2" /> Conversar com APOLO
               </Button>
@@ -925,6 +946,18 @@ export default function Analise() {
           {/* ── Relatório APOLO ─────────────────────────────────────────── */}
           {hasAnalysis && analysis && (
             <div className="bg-card border border-primary/30 rounded-xl overflow-hidden shadow-[0_0_24px_rgba(34,197,94,0.12)]">
+
+              {/* Print fixado — só aparece no fluxo de screenshot */}
+              {screenshotPreviewUrl && (
+                <div className="border-b border-primary/20 bg-black/30 p-3">
+                  <p className="text-[10px] text-primary/60 font-semibold uppercase tracking-widest mb-2">Print analisado</p>
+                  <img
+                    src={screenshotPreviewUrl}
+                    alt="Print do time"
+                    className="w-full max-h-48 object-contain rounded-lg border border-card-border"
+                  />
+                </div>
+              )}
 
               {/* Report header */}
               <div className="bg-primary/8 border-b border-primary/20 px-5 py-4">

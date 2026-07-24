@@ -521,49 +521,58 @@ Return ONLY the JSON object.`;
 
 // ── POST /api/teams/chat — conversa tática multi-turno com APOLO ─────────────
 router.post("/teams/chat", async (req, res): Promise<void> => {
-  const { playerIds, formation, history, message, userName } = req.body as {
+  const { playerIds, formation, history, message, userName, playerContext } = req.body as {
     playerIds?: number[];
     formation?: string;
     history?: { role: "user" | "model"; text: string }[];
     message?: string;
     userName?: string;
+    playerContext?: string; // contexto pré-montado (fluxo de print via IA)
   };
 
-  if (!Array.isArray(playerIds) || !message?.trim()) {
-    res.status(400).json({ error: "playerIds e message são obrigatórios" });
+  if (!message?.trim()) {
+    res.status(400).json({ error: "message é obrigatório" });
     return;
   }
 
-  // Carrega dados reais dos jogadores do banco
-  const players = (await Promise.all(
-    playerIds.slice(0, 11).map(id =>
-      db
-        .select({
-          name:         playersTable.name,
-          position:     playersTable.position,
-          overall:      playerCardsTable.overall,
-          playingStyle: playerCardsTable.playingStyle,
-        })
-        .from(playersTable)
-        .leftJoin(
-          playerCardsTable,
-          and(
-            eq(playerCardsTable.playerId, playersTable.id),
-            eq(playerCardsTable.variant, "Base"),
-          ),
-        )
-        .where(eq(playersTable.id, id))
-        .limit(1)
-        .then(r => r[0] ?? null),
-    ),
-  )).filter(Boolean);
+  // Se o cliente já enviou um contexto de jogadores (fluxo de screenshot), usa direto.
+  // Caso contrário, carrega do banco via playerIds.
+  let playerList: string;
+  if (playerContext && typeof playerContext === "string" && playerContext.trim()) {
+    playerList = playerContext.trim();
+  } else if (Array.isArray(playerIds) && playerIds.length > 0) {
+    const players = (await Promise.all(
+      playerIds.slice(0, 11).map(id =>
+        db
+          .select({
+            name:         playersTable.name,
+            position:     playersTable.position,
+            overall:      playerCardsTable.overall,
+            playingStyle: playerCardsTable.playingStyle,
+          })
+          .from(playersTable)
+          .leftJoin(
+            playerCardsTable,
+            and(
+              eq(playerCardsTable.playerId, playersTable.id),
+              eq(playerCardsTable.variant, "Base"),
+            ),
+          )
+          .where(eq(playersTable.id, id))
+          .limit(1)
+          .then(r => r[0] ?? null),
+      ),
+    )).filter(Boolean);
 
-  const playerList = players
-    .map(p => {
-      const style = p.playingStyle?.trim() || "—";
-      return `  - ${p.name} (${p.position}) [${style}]: OVR ${p.overall ?? "?"}`;
-    })
-    .join("\n");
+    playerList = players
+      .map(p => {
+        const style = p.playingStyle?.trim() || "—";
+        return `  - ${p.name} (${p.position}) [${style}]: OVR ${p.overall ?? "?"}`;
+      })
+      .join("\n");
+  } else {
+    playerList = "  (nenhum jogador selecionado)";
+  }
 
   const knowledgeContext = buildKnowledgeContext();
 
