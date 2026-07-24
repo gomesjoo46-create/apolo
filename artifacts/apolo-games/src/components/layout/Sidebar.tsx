@@ -15,7 +15,6 @@ import {
   Lightbulb,
   MessageSquarePlus,
   Instagram,
-  Search,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -27,7 +26,6 @@ const NAV_ITEMS = [
   { path: "/analise", label: "Análise de Time", icon: LineChart },
   { path: "/ficha", label: "Ficha Personalizada", icon: IdCard },
   { path: "/formacoes", label: "Formações Táticas", icon: Target },
-  { path: "/tatica", label: "Informação Tática", icon: Search },
   { path: "/comparador", label: "Comparador", icon: Scale },
   { path: "/dicionario", label: "Dicionário", icon: BookA },
   { path: "/configuracoes", label: "Configurações", icon: Settings },

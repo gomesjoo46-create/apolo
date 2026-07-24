@@ -3,7 +3,6 @@ import { Toaster } from 'sonner';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import NotFound from '@/pages/not-found';
 import { Route, Switch, Router as WouterRouter } from 'wouter';
-import InformacaoTatica from "@/pages/InformacaoTatica";
 import { useHashLocation } from 'wouter/use-hash-location';
 import { Layout } from '@/components/layout/Layout';
 
@@ -54,7 +53,6 @@ function Router() {
             <Route path="/comparador" component={Comparador} />
             <Route path="/dicionario" component={Dicionario} />
             <Route path="/configuracoes" component={Configuracoes} />
-            <Route path="/tatica" component={InformacaoTatica} />
             <Route component={NotFound} />
           </Switch>
         </Layout>
