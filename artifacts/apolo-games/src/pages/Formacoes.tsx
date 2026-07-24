@@ -2,21 +2,19 @@ import React, { useState } from "react";
 import { useGetFormations, getGetFormationsQueryKey } from "@workspace/api-client-react";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
-import { Search, Lightbulb, Target, ChevronRight, Loader2, BookOpen, Youtube } from "lucide-react";
+import { Search, Lightbulb, Target, ChevronRight, Loader2, BookOpen } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 
 const BASE_URL = import.meta.env.BASE_URL ?? "/";
 const api = (path: string) => `${BASE_URL}api${path}`;
 
 interface EstiloPosicao { posicao: string; estilo: string; motivo: string; }
-interface Fonte { titulo: string; tipo: string; }
 interface TacticalResult {
   formacaoRecomendada: string;
   motivoFormacao: string;
   estilosPorPosicao: EstiloPosicao[];
   dicasTaticas: string[];
   resumo: string;
-  fontes: Fonte[];
 }
 
 const EXEMPLOS = [
@@ -176,22 +174,6 @@ export default function Formacoes() {
               </div>
             )}
 
-            {/* Fontes */}
-            {result.fontes.length > 0 && (
-              <div className="bg-card border border-card-border rounded-xl p-4">
-                <div className="flex items-center gap-2 mb-2">
-                  <Youtube className="w-4 h-4 text-red-400" />
-                  <span className="font-semibold text-white text-sm">Referências</span>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {result.fontes.slice(0, 6).map((f, i) => (
-                    <span key={i} className="text-xs px-2 py-1 rounded-full bg-card-border/50 border border-card-border text-muted-foreground">
-                      <span className="text-red-400 mr-1">{f.tipo}</span>{f.titulo}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
 
             <button onClick={() => { setResult(null); setDescricao(""); }}
               className="w-full py-2 rounded-lg border border-card-border text-muted-foreground hover:text-white hover:border-primary/40 text-sm transition-colors">
