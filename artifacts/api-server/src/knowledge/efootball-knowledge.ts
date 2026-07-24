@@ -233,7 +233,7 @@ export const DIAGNOSTICOS = [
     ],
     solucoes: [
       "PASSO 1: antes de qualquer outra mudança, abre a ficha dos jogadores que deveriam distribuir o jogo e confere passe alto e passe rasteiro. Se ambos estiverem acima de 85-90 e mesmo assim o passe não flui, o jogador não é o problema — passa pro passo 2.",
-      "PASSO 2 (formação): muda a formação. Talvez o time esteja sem um armador criativo, sem um jogador de filtração ou sem um artilheiro que fixe a defesa e abra espaço. A formação certa para o elenco faz mais diferença que trocar jogadores.",
+      "PASSO 2 (formação): muda a formação. Talvez o time esteja sem um Armador Criativo (meia CMF/DMF que distribui o jogo), sem um Jogador de Infiltração (meia-atacante AMF/RCA que chega na área), ou sem um Artilheiro (atacante CF/SS que fixa a defesa e abre espaço). São papéis distintos em posições distintas — identificar qual está faltando na estrutura. A formação certa para o elenco faz mais diferença que trocar jogadores.",
       "PASSO 3 (estilos): se a formação não resolveu, troca os estilos de jogo dos meias. Dois Primeiros Volantes travam a criação — substitui por: 2 Meias Versáteis (mais equilíbrio), ou 1 Meia Versátil + 1 Armador Criativo (mais qualidade de passe), ou testa combinações até o jogo fluir.",
     ],
     observacao: "Siga sempre a ordem: 1º atributos → 2º formação → 3º estilos. Não pule etapas — troca de jogador é o último recurso.",
