@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { eq, and } from "drizzle-orm";
+import { eq, and, sql } from "drizzle-orm";
 import { db, playersTable, playerCardsTable } from "@workspace/db";
 import { AnalyzeTeamBody } from "@workspace/api-zod";
 import { ai } from "@workspace/integrations-gemini-ai";
