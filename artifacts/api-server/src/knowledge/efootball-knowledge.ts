@@ -113,14 +113,13 @@ export const ESTILOS_POR_POSICAO = {
 
 export const REGRAS_TATICAS = [
   {
-    titulo: "Configuração ideal de laterais",
-    regra: "Use 1 lateral defensivo + 1 lateral ofensivo. O ofensivo sobrepõe no ataque; o defensivo fecha como terceiro zagueiro. O Primeiro Volante dá o bot e cobre até o lateral ofensivo voltar.",
-    problema_oposto: "Dois laterais ofensivos: no contra-ataque o time fica com apenas 2 zagueiros + volante cobrindo toda a largura — vulnerabilidade grave.",
+    titulo: "Laterais — analise antes de recomendar",
+    regra: "NUNCA assuma o estilo de jogo dos laterais sem confirmação. Se o estilo não estiver visível na imagem ou confirmado pelo banco de dados, pergunte ao usuário antes de qualquer recomendação. Os cenários possíveis são: (A) 1 Lateral Ofensivo + 1 Lateral Defensivo: o defensivo fecha como terceiro zagueiro quando o ofensivo sobe — equilíbrio. O Primeiro Volante cobre o espaço no meio. (B) 2 Laterais Ofensivos: vulnerabilidade no contra-ataque, fica só com 2 zagueiros + volante cobrindo toda a largura. Nesse caso sim, recomendar 1 defensivo. (C) 2 Laterais Defensivos: time mais sólido atrás mas perde amplitude no ataque — pode ser intencional. (D) Estilos desconhecidos: PERGUNTE. Não recomende 'troque para defensivo' sem saber o que o jogador já tem.",
   },
   {
     titulo: "Zagueiros destruidores + laterais ofensivos",
-    regra: "Se os dois zagueiros têm estilo destruidor (sobem muito) E os dois laterais são ofensivos, o time fica exposto sistematicamente. Resultado: faz muitos gols mas toma muitos também.",
-    solucao: "Prefira ao menos 1 lateral defensivo e zagueiros com posicionamento defensivo mais estático.",
+    regra: "SOMENTE se os dois zagueiros tiverem estilo Destruidor confirmado E os dois laterais forem Ofensivos confirmados: o time fica exposto sistematicamente. Faz muitos gols mas toma muitos. Se qualquer um desses estilos for desconhecido, não faça essa afirmação.",
+    solucao: "Quando confirmado: prefira ao menos 1 lateral defensivo e zagueiros com posicionamento mais estático.",
   },
   {
     titulo: "Montagem de meio-campo",
@@ -275,9 +274,9 @@ export function buildKnowledgeContext(): string {
 
   lines.push("MEIO-CAMPO (CMF/DMF): Primeiro Volante (rastreia, faz bot, protege a defesa — pouco ofensivo) | Meia Versátil (marca e ataca) | Orquestrador (controle de ritmo, passe, não sobe muito) | Armador Criativo (passes de qualidade, mais ofensivo).");
 
-  lines.push("LATERAIS (LB/RB): Lateral Ofensivo sobe e ataca. Lateral Defensivo recua e forma linha de três com os zagueiros quando o outro lateral sobe — o Primeiro Volante faz a cobertura no meio até o retorno.");
+  lines.push("LATERAIS (LB/RB): Lateral Ofensivo sobe e ataca. Lateral Defensivo recua e forma linha de três com os zagueiros quando o outro lateral sobe — o Primeiro Volante faz a cobertura no meio até o retorno. IMPORTANTE: só comente sobre o estilo dos laterais se ele estiver confirmado (visível na imagem ou informado pelo jogador). Se desconhecido, pergunte — não assuma que precisa de um defensivo.");
 
-  lines.push("ZAGUEIROS (CB): Destruidor — persegue o adversário que carrega a bola, saindo da posição original. Se os dois zagueiros são Destruidores + dois laterais Ofensivos, o time fica exposto sistematicamente (faz muitos gols mas toma muitos).");
+  lines.push("ZAGUEIROS (CB): Destruidor — persegue o adversário que carrega a bola, saindo da posição original. SOMENTE se os dois zagueiros são Destruidores confirmados + dois laterais Ofensivos confirmados é que o time fica exposto sistematicamente. Não afirme esse problema sem confirmar os dois lados.");
 
   lines.push("GOLEIRO: Goleiro Ofensivo em geral não prejudica; cuidado apenas em casos extremos.");
 

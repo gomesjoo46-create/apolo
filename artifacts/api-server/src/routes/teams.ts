@@ -262,9 +262,62 @@ router.post("/teams/analysis", async (req, res): Promise<void> => {
   });
 });
 
+// ── Helpers para busca fuzzy de jogadores no DB ───────────────────────────────
+// Tenta casar o nome lido da imagem com jogadores do banco de dados.
+// Retorna o mapeamento nome → estilo de jogo confirmado (ou null se não encontrado).
+async function lookupPlayerStylesFromImage(
+  names: string[],
+): Promise<Map<string, { position: string; overall: number | null; playingStyle: string | null }>> {
+  const result = new Map<string, { position: string; overall: number | null; playingStyle: string | null }>();
+  if (!names.length) return result;
+
+  // Para cada nome tenta: match exato → sobrenome → parcial
+  await Promise.all(names.map(async (raw) => {
+    const clean = raw.trim();
+    if (!clean) return;
+
+    // Tenta sobrenome (última palavra) e nome completo
+    const lastName = clean.split(/\s+/).pop() ?? clean;
+
+    const rows = await db
+      .select({
+        name:         playersTable.name,
+        position:     playersTable.position,
+        overall:      playerCardsTable.overall,
+        playingStyle: playerCardsTable.playingStyle,
+      })
+      .from(playersTable)
+      .leftJoin(
+        playerCardsTable,
+        and(
+          eq(playerCardsTable.playerId, playersTable.id),
+          eq(playerCardsTable.variant, "Base"),
+        ),
+      )
+      .where(
+        sql`LOWER(${playersTable.name}) = LOWER(${clean})
+            OR LOWER(${playersTable.name}) LIKE ${"%" + lastName.toLowerCase() + "%"}`,
+      )
+      .limit(3);
+
+    if (rows.length > 0) {
+      // Prefere match exato ao parcial
+      const exact = rows.find(r => r.name.toLowerCase() === clean.toLowerCase()) ?? rows[0];
+      result.set(clean, {
+        position:     exact.position,
+        overall:      exact.overall ?? null,
+        playingStyle: exact.playingStyle ?? null,
+      });
+    }
+  }));
+
+  return result;
+}
+
 // ── POST /api/teams/analyze-from-image ───────────────────────────────────────
-// Sends a screenshot directly to Gemini and returns a full tactical AiAnalysis.
-// No DB player lookup needed — the AI reads everything from the image itself.
+// 1. Extrai nomes/posições visíveis na imagem (chamada rápida sem thinking).
+// 2. Busca os jogadores no banco para confirmar estilos de jogo reais.
+// 3. Envia imagem + estilos confirmados para análise tática completa.
 router.post("/teams/analyze-from-image", async (req, res): Promise<void> => {
   const { imageBase64, mimeType } = req.body as {
     imageBase64?: string;
@@ -279,35 +332,98 @@ router.post("/teams/analyze-from-image", async (req, res): Promise<void> => {
   const imgMime = (mimeType as string) || "image/jpeg";
   const knowledgeContext = buildKnowledgeContext();
 
-  const prompt = `Você é APOLO. Está olhando para um print do time de um amigo no eFootball. Leia tudo que aparecer na imagem: nomes, posições, estilos de jogo, overalls, formação.
+  // ── Etapa 1: extração rápida de nomes/posições/estilos visíveis ─────────────
+  let visiblePlayers: { name: string; position: string; visibleStyle?: string }[] = [];
+  try {
+    const extractResponse = await ai.models.generateContent({
+      model: "gemini-2.5-flash",
+      contents: [{
+        role: "user",
+        parts: [
+          { inlineData: { mimeType: imgMime, data: imageBase64 } },
+          { text: `Leia APENAS o que está visível na imagem. Extraia os jogadores e quaisquer estilos de jogo que apareçam textualmente. Retorne SOMENTE JSON válido (sem markdown):
+{
+  "formation": "formação detectada ou null",
+  "players": [
+    { "name": "nome exato como aparece", "position": "código da posição", "visibleStyle": "estilo de jogo SE visível na tela, caso contrário null" }
+  ]
+}
+Códigos de posição: CF, SS, LWF, RWF, AMF, CMF, DMF, LMF, RMF, CB, LB, RB, GK.
+Se um estilo de jogo não estiver visível na tela, coloque null — NUNCA invente.` },
+        ],
+      }],
+      config: { maxOutputTokens: 1024, thinkingConfig: { thinkingBudget: 0 } },
+    });
 
-Tom: direto, frases curtas, linguagem cotidiana de quem joga o jogo. Não é professor, não é locutor, não usa gírias forçadas. Fala o que é, explica por que acontece em jogo, diz o que fazer.
+    const rawExtract = extractResponse.text ?? "";
+    const b1 = rawExtract.indexOf("{"); const b2 = rawExtract.lastIndexOf("}");
+    if (b1 !== -1 && b2 > b1) {
+      const ext = JSON.parse(rawExtract.slice(b1, b2 + 1)) as {
+        players?: { name: string; position: string; visibleStyle?: string | null }[];
+      };
+      visiblePlayers = (ext.players ?? []).map(p => ({
+        name:         p.name,
+        position:     p.position,
+        visibleStyle: p.visibleStyle ?? undefined,
+      }));
+    }
+  } catch {
+    // Falha na extração — continua sem dados de jogadores (análise ainda funciona)
+  }
 
-${knowledgeContext}
+  // ── Etapa 2: lookup no banco para confirmar estilos reais ───────────────────
+  const dbStyles = await lookupPlayerStylesFromImage(visiblePlayers.map(p => p.name));
+
+  // Monta contexto de jogadores: prioriza estilo visível → DB → "não confirmado"
+  const playerContextLines = visiblePlayers.map(p => {
+    const db = dbStyles.get(p.name);
+    const styleSource = p.visibleStyle
+      ? `[estilo visível: ${p.visibleStyle}]`
+      : db?.playingStyle
+        ? `[estilo DB: ${db.playingStyle}]`
+        : "[estilo: NÃO CONFIRMADO]";
+    const ovr = db?.overall ? ` OVR ${db.overall}` : "";
+    return `  - ${p.name} (${p.position})${ovr} ${styleSource}`;
+  });
+
+  const playerBlock = playerContextLines.length > 0
+    ? `JOGADORES IDENTIFICADOS:\n${playerContextLines.join("\n")}\n\n`
+    : "";
+
+  const prompt = `Você é APOLO. Está olhando para um print do time de um amigo no eFootball.
+
+${playerBlock}${knowledgeContext}
+
+=== REGRA CRÍTICA — ESTILOS DE JOGO ===
+Os únicos estilos que você pode usar na análise são os marcados como [estilo visível] ou [estilo DB].
+Para qualquer jogador marcado como [estilo: NÃO CONFIRMADO], NÃO assuma, NÃO recomende mudança de estilo, e NÃO diga "você precisa de dois destruidores" ou "lateral defensivo" sem ter confirmação.
+Se laterais, zagueiros ou meias tiverem estilo desconhecido, mencione que o usuário precisa informar o estilo deles para uma análise completa — isso é mais útil do que um conselho errado.
+
+Tom: direto, frases curtas, linguagem cotidiana de quem joga o jogo.
 
 === O QUE FAZER ===
-Leia a imagem. Identifique formação, jogadores, posições, estilos visíveis. Analise os padrões reais: desequilíbrios táticos, combinações que funcionam ou falham no eFootball. Para cada problema: o que acontece em jogo, por que, e o que fazer. Avalie cada setor de 1 a 10.
+Analise APENAS o que pode ser confirmado. Identifique padrões táticos reais com base nos dados disponíveis. Para estilos desconhecidos, sinalize que precisa saber antes de recomendar. Avalie cada setor de 1 a 10.
 
 === FORMATO ===
 Só JSON válido. Sem markdown.
 
 {
-  "formacaoDetectada": "formação lida da imagem, ex: 4-3-3 (ou null se não visível)",
-  "estiloAtaque": "uma frase curta sobre como esse time ataca — específico ao que você viu",
-  "estiloDefesa": "uma frase curta sobre como esse time defende — específico",
+  "formacaoDetectada": "formação lida da imagem ou null",
+  "estiloAtaque": "uma frase curta sobre como esse time ataca — baseado no que foi confirmado",
+  "estiloDefesa": "uma frase curta sobre como esse time defende — baseado no que foi confirmado",
   "formacaoRecomendada": "formação recomendada + motivo em uma frase objetiva",
-  "narrativaFortes": "2-3 frases sobre o que esse time faz bem — específico ao print, sem elogios genéricos",
-  "narrativaAtencao": "2-3 frases sobre o problema que vai aparecer em jogo — direto na causa",
+  "narrativaFortes": "2-3 frases sobre o que esse time faz bem — com base nos dados reais",
+  "narrativaAtencao": "2-3 frases sobre problemas identificados OU dados que precisam ser confirmados para análise completa",
   "diagnosticos": [
-    {"sintoma": "o que acontece em jogo", "causa": "por que acontece", "solucao": "o que fazer"},
+    {"sintoma": "o que acontece em jogo", "causa": "por que acontece (baseado em dados confirmados)", "solucao": "o que fazer"},
     {"sintoma": "...", "causa": "...", "solucao": "..."}
   ],
   "setores": {
-    "ataque": {"nota": 7, "comentario": "uma frase específica sobre o ataque"},
-    "meioCampo": {"nota": 6, "comentario": "uma frase específica sobre o meio"},
-    "defesa": {"nota": 5, "comentario": "uma frase específica sobre a defesa"}
+    "ataque": {"nota": 7, "comentario": "uma frase específica"},
+    "meioCampo": {"nota": 6, "comentario": "uma frase específica"},
+    "defesa": {"nota": 5, "comentario": "uma frase específica"}
   },
-  "resumoTatico": "3-4 frases. Começa pelo problema mais urgente. Explica por que acontece. Termina com a ação mais importante. Sem rodeios."
+  "resumoTatico": "3-4 frases. Começa pelo problema mais urgente ou pelo dado mais crítico que falta. Sem rodeios."
 }`;
 
   // Wrap everything — including the outer guard — to ensure the response is
