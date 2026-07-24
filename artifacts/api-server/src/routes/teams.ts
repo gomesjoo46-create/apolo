@@ -273,6 +273,7 @@ async function lookupPlayerStylesFromImage(
 
   // Para cada nome tenta: match exato → sobrenome → parcial
   await Promise.all(names.map(async (raw) => {
+    if (!raw || typeof raw !== "string") return;
     const clean = raw.trim();
     if (!clean) return;
 
