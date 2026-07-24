@@ -637,13 +637,15 @@ Return ONLY the JSON object.`;
 
 // ── POST /api/teams/chat — conversa tática multi-turno com APOLO ─────────────
 router.post("/teams/chat", async (req, res): Promise<void> => {
-  const { playerIds, formation, history, message, userName, playerContext } = req.body as {
+  const { playerIds, formation, history, message, userName, playerContext, imageBase64, imageMimeType } = req.body as {
     playerIds?: number[];
     formation?: string;
     history?: { role: "user" | "model"; text: string }[];
     message?: string;
     userName?: string;
-    playerContext?: string; // contexto pré-montado (fluxo de print via IA)
+    playerContext?: string;  // contexto pré-montado (fluxo de print via IA)
+    imageBase64?: string;    // print do time — para o Gemini ver durante a conversa
+    imageMimeType?: string;
   };
 
   if (!message?.trim()) {
@@ -712,8 +714,28 @@ Comportamento:
 - Faça uma pergunta quando precisar de mais contexto.
 - Máximo de 3-4 frases por resposta.`;
 
+  // Se o print foi enviado, coloca a imagem no primeiro turno da conversa
+  // para que o Gemini possa ver o time durante toda a sessão.
+  const imageContextTurns: { role: "user" | "model"; parts: { text?: string; inlineData?: { mimeType: string; data: string } }[] }[] =
+    imageBase64 && typeof imageBase64 === "string"
+      ? [
+          {
+            role: "user",
+            parts: [
+              { inlineData: { mimeType: imageMimeType || "image/jpeg", data: imageBase64 } },
+              { text: "Esta é a captura de tela do meu time no eFootball. Analise o que está visível." },
+            ],
+          },
+          {
+            role: "model",
+            parts: [{ text: "Certo, estou vendo o print do seu time. Pode me contar o problema." }],
+          },
+        ]
+      : [];
+
   const contents = [
-    ...(history ?? []).map(m => ({ role: m.role, parts: [{ text: m.text }] })),
+    ...imageContextTurns,
+    ...(history ?? []).map(m => ({ role: m.role as "user" | "model", parts: [{ text: m.text }] })),
     { role: "user" as const, parts: [{ text: message.trim() }] },
   ];
 

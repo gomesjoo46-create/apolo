@@ -407,14 +407,17 @@ function ScreenshotUploadModal({
 }: {
   open: boolean;
   onClose: () => void;
-  onAnalyzed: (result: AnalysisResult, previewUrl: string | null) => void;
+  onAnalyzed: (result: AnalysisResult, previewUrl: string | null, imageBase64: string | null, imageMimeType: string | null) => void;
 }) {
   const [dragging, setDragging] = useState(false);
   const [loading, setLoading]   = useState(false);
   const [error, setError]       = useState<string | null>(null);
   const [ready, setReady]       = useState<AnalysisResult | null>(null);
   // Preview URL of the uploaded image (object URL, revoked on close)
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewUrl, setPreviewUrl]     = useState<string | null>(null);
+  // Base64 + mime guardados para repassar ao chat
+  const [imageBase64, setImageBase64]   = useState<string | null>(null);
+  const [imageMimeType, setImageMimeType] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   function reset() {
@@ -428,6 +431,8 @@ function ScreenshotUploadModal({
     // Não revogar aqui — o pai pode ainda estar exibindo a imagem.
     // O browser libera quando a página for descarregada.
     setPreviewUrl(null);
+    setImageBase64(null);
+    setImageMimeType(null);
   }
 
   async function processFile(file: File) {
@@ -449,6 +454,10 @@ function ScreenshotUploadModal({
 
       // Determine MIME — fallback to jpeg for formats like HEIC
       const mime = file.type && file.type.startsWith("image/") ? file.type : "image/jpeg";
+
+      // Guarda base64 + mime para repassar ao componente pai (usado no chat)
+      setImageBase64(base64);
+      setImageMimeType(mime);
 
       const resp = await fetch(api("/teams/analyze-from-image"), {
         method: "POST",
@@ -486,7 +495,7 @@ function ScreenshotUploadModal({
 
   function confirm() {
     if (!ready) return;
-    onAnalyzed(ready, previewUrl); // passa o preview para o pai fixar
+    onAnalyzed(ready, previewUrl, imageBase64, imageMimeType); // passa imagem completa para o pai
     onClose();
     fullReset();
   }
@@ -657,7 +666,9 @@ export default function Analise() {
   const [pickerOpen, setPickerOpen]       = useState(false);
   const [pickerSearch, setPickerSearch]   = useState("");
   const [screenshotOpen, setScreenshotOpen] = useState(false);
-  const [screenshotPreviewUrl, setScreenshotPreviewUrl] = useState<string | null>(null);
+  const [screenshotPreviewUrl, setScreenshotPreviewUrl]   = useState<string | null>(null);
+  const [screenshotImageBase64, setScreenshotImageBase64] = useState<string | null>(null);
+  const [screenshotMimeType, setScreenshotMimeType]       = useState<string | null>(null);
   const tts = useTTS();
 
   // ── Chat state ─────────────────────────────────────────────────────────────
@@ -724,6 +735,10 @@ export default function Analise() {
           message,
           userName: (user as { name?: string; username?: string } | null)?.username,
           ...(playerContext ? { playerContext } : {}),
+          // Passa o print para o Gemini poder ver o time durante a conversa
+          ...(isScreenshotMode && screenshotImageBase64
+            ? { imageBase64: screenshotImageBase64, imageMimeType: screenshotMimeType ?? "image/jpeg" }
+            : {}),
         }),
       });
       const data = await resp.json() as { response?: string; error?: string };
@@ -776,10 +791,16 @@ export default function Analise() {
   // ── Screenshot analysis handler ───────────────────────────────────────────
   // Called when the screenshot modal returns a full AnalysisResult from Gemini.
   // No DB lookup — AI reads everything from the image.
-  function handleImageAnalyzed(result: AnalysisResult, previewUrl: string | null) {
+  function handleImageAnalyzed(
+    result: AnalysisResult,
+    previewUrl: string | null,
+    imageBase64: string | null,
+    imageMimeType: string | null,
+  ) {
     setScreenshotAnalysis(result);
-    setScreenshotPreviewUrl(previewUrl); // mantém o print visível no relatório
-    // Auto-apply detected formation to the formation selector
+    setScreenshotPreviewUrl(previewUrl);
+    setScreenshotImageBase64(imageBase64);
+    setScreenshotMimeType(imageMimeType);
     if (result.formation) setFormation(result.formation);
     tts.stop();
   }
