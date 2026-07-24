@@ -594,7 +594,7 @@ Comportamento:
 
   try {
     const raw = await ai.models.generateContent({
-      model: "gemini-2.0-flash",
+      model: "gemini-2.5-flash",
       config: { systemInstruction, maxOutputTokens: 512, temperature: 0.75 },
       contents,
     });
