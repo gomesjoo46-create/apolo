@@ -697,7 +697,9 @@ export default function Analise() {
     const playerCount = isScreenshotMode
       ? (screenshotAnalysis?.players?.length ?? 0)
       : selectedPlayers.length;
-    const greeting = `E aí${firstName ? `, ${firstName}` : ""}! Você${isScreenshotMode ? " enviou um print com" : " montou"} um ${formacaoInfo} com ${playerCount} jogador${playerCount !== 1 ? "es" : ""}. Me conta — qual é o problema? Tá tomando gol, não faz gols, não segura resultado?`;
+    const greeting = isScreenshotMode
+      ? `E aí${firstName ? `, ${firstName}` : ""}! Já tô olhando o seu time. Qual é o problema que tá te incomodando?`
+      : `E aí${firstName ? `, ${firstName}` : ""}! Vi o seu ${formacaoInfo} aqui. O que tá rolando — tá tomando gol, não faz gols, pressão alta te destrói?`;
     setChatMessages([{ role: "model", text: greeting, isGreeting: true }]);
     setChatOpen(true);
   }
