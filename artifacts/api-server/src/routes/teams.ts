@@ -333,8 +333,9 @@ router.post("/teams/analyze-from-image", async (req, res): Promise<void> => {
   const imgMime = (mimeType as string) || "image/jpeg";
   const knowledgeContext = buildKnowledgeContext();
 
-  // ── Etapa 1: extração rápida de nomes/posições/estilos visíveis ─────────────
+  // ── Etapa 1: extração de nomes/posições — APENAS texto literal da imagem ──────
   let visiblePlayers: { name: string; position: string; visibleStyle?: string }[] = [];
+  let extractedFormation: string | null = null;
   try {
     const extractResponse = await ai.models.generateContent({
       model: "gemini-2.5-flash",
@@ -342,15 +343,24 @@ router.post("/teams/analyze-from-image", async (req, res): Promise<void> => {
         role: "user",
         parts: [
           { inlineData: { mimeType: imgMime, data: imageBase64 } },
-          { text: `Leia APENAS o que está visível na imagem. Extraia os jogadores e quaisquer estilos de jogo que apareçam textualmente. Retorne SOMENTE JSON válido (sem markdown):
+          { text: `Você está vendo uma tela do jogo eFootball.
+
+TAREFA: Leia APENAS os textos de nomes de jogadores que estão LITERALMENTE escritos na tela como texto legível.
+
+REGRAS ABSOLUTAS — leia com atenção:
+1. Copie os nomes EXATAMENTE como o texto aparece escrito na imagem. Sem tradução, sem correção, sem completar nomes.
+2. PROIBIDO adivinhar ou inferir nomes com base em: aparência física do jogador, número de camisa, posição, clube, reputação ou qualquer pista visual que não seja texto escrito na tela.
+3. Se um nome não estiver claramente legível como texto na imagem, omita esse jogador — NÃO inclua no array.
+4. Se não conseguir ler nenhum nome com certeza, retorne "players": [].
+5. Estilos de jogo: copie apenas se o texto do estilo estiver visível na tela. Caso contrário, null.
+
+Retorne SOMENTE JSON válido (sem markdown, sem explicações):
 {
-  "formation": "formação detectada ou null",
+  "formation": "formação lida da tela ou null",
   "players": [
-    { "name": "nome exato como aparece", "position": "código da posição", "visibleStyle": "estilo de jogo SE visível na tela, caso contrário null" }
+    { "name": "nome exatamente como escrito na tela", "position": "CF/SS/LWF/RWF/AMF/CMF/DMF/LMF/RMF/CB/LB/RB/GK", "visibleStyle": "estilo se escrito na tela ou null" }
   ]
-}
-Códigos de posição: CF, SS, LWF, RWF, AMF, CMF, DMF, LMF, RMF, CB, LB, RB, GK.
-Se um estilo de jogo não estiver visível na tela, coloque null — NUNCA invente.` },
+}` },
         ],
       }],
       config: { maxOutputTokens: 1024, thinkingConfig: { thinkingBudget: 0 } },
@@ -360,71 +370,96 @@ Se um estilo de jogo não estiver visível na tela, coloque null — NUNCA inven
     const b1 = rawExtract.indexOf("{"); const b2 = rawExtract.lastIndexOf("}");
     if (b1 !== -1 && b2 > b1) {
       const ext = JSON.parse(rawExtract.slice(b1, b2 + 1)) as {
+        formation?: string | null;
         players?: { name: string; position: string; visibleStyle?: string | null }[];
       };
-      visiblePlayers = (ext.players ?? []).map(p => ({
-        name:         p.name,
-        position:     p.position,
-        visibleStyle: p.visibleStyle ?? undefined,
-      }));
+      extractedFormation = ext.formation ?? null;
+      visiblePlayers = (ext.players ?? [])
+        .filter(p => p.name && typeof p.name === "string" && p.name.trim().length > 0)
+        .map(p => ({
+          name:         p.name.trim(),
+          position:     p.position,
+          visibleStyle: p.visibleStyle ?? undefined,
+        }));
     }
   } catch {
     // Falha na extração — continua sem dados de jogadores (análise ainda funciona)
   }
 
-  // ── Etapa 2: lookup no banco para confirmar estilos reais ───────────────────
+  // ── Etapa 2: lookup no banco — confirma quais nomes são jogadores reais ───────
   const dbStyles = await lookupPlayerStylesFromImage(visiblePlayers.map(p => p.name));
 
-  // Monta contexto de jogadores: prioriza estilo visível → DB → "não confirmado"
-  const playerContextLines = visiblePlayers.map(p => {
-    const db = dbStyles.get(p.name);
+  // Classifica cada jogador: confirmado pelo banco ou nome não reconhecido
+  const classifiedPlayers = visiblePlayers.map(p => {
+    const dbMatch = dbStyles.get(p.name);
+    return {
+      name:        p.name,
+      position:    dbMatch?.position ?? p.position,
+      overall:     dbMatch?.overall  ?? null,
+      playingStyle: p.visibleStyle ?? dbMatch?.playingStyle ?? null,
+      dbConfirmed: !!dbMatch,
+    };
+  });
+
+  const confirmedPlayers   = classifiedPlayers.filter(p => p.dbConfirmed);
+  const unconfirmedPlayers = classifiedPlayers.filter(p => !p.dbConfirmed);
+
+  // Monta contexto de jogadores para o prompt de análise
+  const playerContextLines = classifiedPlayers.map(p => {
+    if (!p.dbConfirmed) {
+      return `  - "${p.name}" (${p.position}) [NOME NÃO ENCONTRADO NO BANCO — pode estar errado ou ilegível]`;
+    }
     const styleSource = p.visibleStyle
       ? `[estilo visível: ${p.visibleStyle}]`
-      : db?.playingStyle
-        ? `[estilo DB: ${db.playingStyle}]`
+      : p.playingStyle
+        ? `[estilo DB: ${p.playingStyle}]`
         : "[estilo: NÃO CONFIRMADO]";
-    const ovr = db?.overall ? ` OVR ${db.overall}` : "";
+    const ovr = p.overall ? ` OVR ${p.overall}` : "";
     return `  - ${p.name} (${p.position})${ovr} ${styleSource}`;
   });
 
+  const unconfirmedNote = unconfirmedPlayers.length > 0
+    ? `\nJOGADORES COM NOME NÃO RECONHECIDO (${unconfirmedPlayers.length}): ${unconfirmedPlayers.map(p => `"${p.name}"`).join(", ")}\n`
+    : "";
+
   const playerBlock = playerContextLines.length > 0
-    ? `JOGADORES IDENTIFICADOS:\n${playerContextLines.join("\n")}\n\n`
+    ? `JOGADORES LIDOS DA IMAGEM:\n${playerContextLines.join("\n")}\n${unconfirmedNote}\n`
     : "";
 
   const prompt = `Você é APOLO. Está olhando para um print do time de um amigo no eFootball.
 
 ${playerBlock}${knowledgeContext}
 
-=== REGRA CRÍTICA — ESTILOS DE JOGO ===
-Os únicos estilos que você pode usar na análise são os marcados como [estilo visível] ou [estilo DB].
-Para qualquer jogador marcado como [estilo: NÃO CONFIRMADO], NÃO assuma, NÃO recomende mudança de estilo, e NÃO diga "você precisa de dois destruidores" ou "lateral defensivo" sem ter confirmação.
-Se laterais, zagueiros ou meias tiverem estilo desconhecido, mencione que o usuário precisa informar o estilo deles para uma análise completa — isso é mais útil do que um conselho errado.
+=== REGRAS ABSOLUTAS DE ANÁLISE ===
+1. APENAS jogadores marcados como [estilo visível] ou [estilo DB] têm estilo confirmado. Use-os.
+2. Jogadores com [NOME NÃO ENCONTRADO NO BANCO]: NÃO os analise, NÃO suponha quem são, NÃO invente estilo. Mencione apenas que o nome não foi reconhecido.
+3. Jogadores com [estilo: NÃO CONFIRMADO]: mencione o nome mas não recomende estilo.
+4. NUNCA diga "você precisa de Destruidor/Lateral Ofensivo/etc." sem confirmação do banco.
 
 Tom: direto, frases curtas, linguagem cotidiana de quem joga o jogo.
 
 === O QUE FAZER ===
-Analise APENAS o que pode ser confirmado. Identifique padrões táticos reais com base nos dados disponíveis. Para estilos desconhecidos, sinalize que precisa saber antes de recomendar. Avalie cada setor de 1 a 10.
+Analise com base APENAS nos dados confirmados. Para jogadores não reconhecidos, diga claramente que precisa confirmar o nome. Avalie cada setor de 1 a 10.
 
 === FORMATO ===
 Só JSON válido. Sem markdown.
 
 {
-  "formacaoDetectada": "formação lida da imagem ou null",
-  "estiloAtaque": "uma frase curta sobre como esse time ataca — baseado no que foi confirmado",
-  "estiloDefesa": "uma frase curta sobre como esse time defende — baseado no que foi confirmado",
-  "formacaoRecomendada": "formação recomendada + motivo em uma frase objetiva",
-  "narrativaFortes": "2-3 frases sobre o que esse time faz bem — com base nos dados reais",
-  "narrativaAtencao": "2-3 frases sobre problemas identificados OU dados que precisam ser confirmados para análise completa",
+  "formacaoDetectada": ${extractedFormation ? `"${extractedFormation}"` : "null"},
+  "estiloAtaque": "baseado apenas em jogadores confirmados",
+  "estiloDefesa": "baseado apenas em jogadores confirmados",
+  "formacaoRecomendada": "formação + motivo em uma frase",
+  "narrativaFortes": "2-3 frases sobre pontos fortes confirmados",
+  "narrativaAtencao": "mencione jogadores não reconhecidos e peça confirmação do nome, além de outros pontos de atenção",
   "diagnosticos": [
-    {"sintoma": "o que acontece em jogo", "causa": "por que acontece (baseado em dados confirmados)", "solucao": "o que fazer"},
-    {"sintoma": "...", "causa": "...", "solucao": "..."}
+    {"sintoma": "o que acontece", "causa": "por que (só dados confirmados)", "solucao": "o que fazer"}
   ],
   "setores": {
-    "ataque": {"nota": 7, "comentario": "uma frase específica"},
-    "meioCampo": {"nota": 6, "comentario": "uma frase específica"},
-    "defesa": {"nota": 5, "comentario": "uma frase específica"}
+    "ataque": {"nota": 7, "comentario": "frase específica"},
+    "meioCampo": {"nota": 6, "comentario": "frase específica"},
+    "defesa": {"nota": 5, "comentario": "frase específica"}
   },
-  "resumoTatico": "3-4 frases. Começa pelo problema mais urgente ou pelo dado mais crítico que falta. Sem rodeios."
+  "resumoTatico": "3-4 frases. Se há jogadores não reconhecidos, começa pedindo que o usuário confirme os nomes para análise completa."
 }`;
 
   // Wrap everything — including the outer guard — to ensure the response is
@@ -523,8 +558,16 @@ Só JSON válido. Sem markdown.
       strengths:      [],
       weaknesses:     [],
       recommendations: [],
-      players:        [],
-      formation:      typeof parsed.formacaoDetectada === "string" ? parsed.formacaoDetectada : null,
+      // Retorna apenas jogadores confirmados no banco — não retorna nomes não reconhecidos
+      players: confirmedPlayers.map(p => ({
+        name:        p.name,
+        position:    p.position,
+        overall:     p.overall,
+        playingStyle: p.playingStyle,
+      })),
+      // Nomes lidos da imagem mas não encontrados no banco — frontend pode perguntar ao usuário
+      unconfirmedNames: unconfirmedPlayers.map(p => ({ name: p.name, position: p.position })),
+      formation: extractedFormation ?? (typeof parsed.formacaoDetectada === "string" ? parsed.formacaoDetectada : null),
       aiAnalysis,
     });
   } catch (err) {

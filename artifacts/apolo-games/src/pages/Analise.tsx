@@ -58,6 +58,8 @@ interface AnalysisResult {
   players:        Player[];
   aiAnalysis?:    AiAnalysis | null;
   formation?:     string | null;    // only present on image-based analysis
+  // Nomes lidos da imagem mas não encontrados no banco (nome pode estar errado)
+  unconfirmedNames?: { name: string; position: string }[];
 }
 
 interface ExtractedPlayer { name: string; position: string; }
@@ -819,12 +821,21 @@ export default function Analise() {
                    ?? (user as { name?: string; username?: string } | null)?.username
                    ?? "";
 
-    // Monta contexto de jogadores com estilos confirmados do banco
-    const playerContext = result.players?.length
+    // Monta contexto: jogadores confirmados no banco com estilos reais
+    const confirmedLines = result.players?.length
       ? result.players
           .map(p => `  - ${p.name} (${p.position}): OVR ${p.overall ?? "?"}${p.playingStyle ? ` [${p.playingStyle}]` : " [estilo: NÃO CONFIRMADO]"}`)
           .join("\n")
-      : undefined;
+      : "";
+
+    // Nomes lidos da imagem mas não encontrados no banco
+    const unconfirmedLines = result.unconfirmedNames?.length
+      ? result.unconfirmedNames
+          .map(p => `  - "${p.name}" (${p.position}) [NOME NÃO RECONHECIDO — pergunte o nome correto]`)
+          .join("\n")
+      : "";
+
+    const playerContext = [confirmedLines, unconfirmedLines].filter(Boolean).join("\n") || undefined;
 
     setChatMessages([]);
     setChatOpen(true);
