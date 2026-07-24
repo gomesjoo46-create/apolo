@@ -33,6 +33,30 @@ interface AdminPlayer {
   id: number; name: string; club: string; position: string;
   nationality: string | null; age: number | null; jerseyNumber: number | null;
   externalId: string | null; syncedAt: string | null; cardCount: number;
+  hasReferenceImage?: boolean;
+}
+
+// Comprime imagem para JPEG ≤400px de largura, qualidade 80% — base64 sem prefixo
+async function compressImageToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const MAX_W = 500;
+      const scale = Math.min(1, MAX_W / img.width);
+      const canvas = document.createElement("canvas");
+      canvas.width  = Math.round(img.width  * scale);
+      canvas.height = Math.round(img.height * scale);
+      const ctx = canvas.getContext("2d");
+      if (!ctx) { reject(new Error("canvas ctx")); return; }
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(url);
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.82);
+      resolve(dataUrl.replace(/^data:image\/jpeg;base64,/, ""));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("load error")); };
+    img.src = url;
+  });
 }
 interface PlayerCard {
   id: number; playerId: number; variant: string;
@@ -369,12 +393,41 @@ function PlayerCardsPanel({ adminKey, player, onClose, onChanged }: {
   const [editingStyleCardId, setEditingStyleCardId] = useState<number | null>(null);
   const [editingStyleValue, setEditingStyleValue] = useState("");
   const [savingStyle, setSavingStyle] = useState(false);
+  // ── Imagem de referência ───────────────────────────────────────────────────
+  const [refImage, setRefImage]       = useState<string | null>(null); // base64 JPEG
+  const [uploadingRef, setUploadingRef] = useState(false);
+  const refInputRef = useRef<HTMLInputElement>(null);
 
   const loadCards = useCallback(async () => {
     const r = await adminFetch(`/admin/players/${player.id}/cards`, adminKey);
-    const d = await r.json() as { cards?: PlayerCard[] };
+    const d = await r.json() as { cards?: PlayerCard[]; player?: { referenceImage?: string | null } };
     setCards(d.cards ?? []);
+    setRefImage(d.player?.referenceImage ?? null);
   }, [player.id, adminKey]);
+
+  async function uploadRefImage(file: File) {
+    setUploadingRef(true);
+    try {
+      const b64 = await compressImageToBase64(file);
+      await adminFetch(`/admin/players/${player.id}/reference-image`, adminKey, {
+        method: "PUT",
+        body: JSON.stringify({ imageBase64: b64 }),
+      });
+      setRefImage(b64);
+      onChanged();
+    } catch (e) {
+      alert("Erro ao enviar imagem: " + String(e));
+    } finally {
+      setUploadingRef(false);
+    }
+  }
+
+  async function deleteRefImage() {
+    if (!confirm("Remover imagem de referência?")) return;
+    await adminFetch(`/admin/players/${player.id}/reference-image`, adminKey, { method: "DELETE" });
+    setRefImage(null);
+    onChanged();
+  }
 
   useEffect(() => { void loadCards(); }, [loadCards]);
 
@@ -420,6 +473,48 @@ function PlayerCardsPanel({ adminKey, player, onClose, onChanged }: {
           <button onClick={onClose} className="text-gray-500 hover:text-white text-2xl leading-none">×</button>
         </div>
         <div className="p-6 space-y-4 max-h-[70vh] overflow-y-auto">
+          {/* ── Foto de referência ────────────────────────────────── */}
+          <div className="rounded-xl border border-gray-800 p-4 space-y-2">
+            <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide">📷 Foto de Referência (para reconhecimento no print)</p>
+            {refImage ? (
+              <div className="flex items-center gap-4">
+                <img
+                  src={`data:image/jpeg;base64,${refImage}`}
+                  alt="Referência"
+                  className="w-20 h-20 object-cover rounded-lg border border-gray-700"
+                />
+                <div className="flex flex-col gap-2">
+                  <button
+                    onClick={() => refInputRef.current?.click()}
+                    disabled={uploadingRef}
+                    className="text-xs px-3 py-1.5 rounded border border-blue-500/50 text-blue-400 hover:bg-blue-500/10 disabled:opacity-50 transition-colors">
+                    {uploadingRef ? "Enviando…" : "Atualizar foto"}
+                  </button>
+                  <button
+                    onClick={deleteRefImage}
+                    className="text-xs px-3 py-1.5 rounded border border-red-500/40 text-red-400 hover:bg-red-500/10 transition-colors">
+                    Remover
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                onClick={() => refInputRef.current?.click()}
+                disabled={uploadingRef}
+                className="w-full py-3 border border-dashed border-blue-500/40 text-blue-400 hover:bg-blue-500/5 rounded-lg text-sm transition-colors disabled:opacity-50">
+                {uploadingRef ? "Enviando…" : "＋ Adicionar foto de referência"}
+              </button>
+            )}
+            <input
+              ref={refInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={e => { const f = e.target.files?.[0]; if (f) void uploadRefImage(f); e.target.value = ""; }}
+            />
+            <p className="text-xs text-gray-600">Capture uma screenshot do jogador no jogo e envie aqui. O app usará essa imagem para identificá-lo nos prints futuros.</p>
+          </div>
+
           {cards.length === 0 ? (
             <p className="text-sm text-gray-500 text-center py-4">Nenhuma carta ainda. Adicione uma abaixo.</p>
           ) : (
@@ -1335,7 +1430,12 @@ export default function Admin() {
                     <tbody className="divide-y divide-gray-800/50">
                       {players.map(p => (
                         <tr key={p.id} className="hover:bg-gray-900/40 transition-colors">
-                          <td className="px-4 py-3 font-medium text-white">{p.name}</td>
+                          <td className="px-4 py-3 font-medium text-white">
+                            <span className="flex items-center gap-1.5">
+                              {p.name}
+                              {p.hasReferenceImage && <span title="Foto de referência cadastrada" className="text-blue-400 text-xs">📷</span>}
+                            </span>
+                          </td>
                           <td className="px-4 py-3 text-gray-400 text-xs">{p.club}</td>
                           <td className="px-4 py-3">
                             <span className="px-1.5 py-0.5 bg-gray-800 rounded text-xs text-gray-300 font-mono">{p.position}</span>

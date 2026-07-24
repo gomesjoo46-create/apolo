@@ -13,6 +13,9 @@ export const playersTable = pgTable("players", {
   externalId: text("external_id").unique(), // API-Football player ID
   apiTeamId: integer("api_team_id"),
   syncedAt: timestamp("synced_at", { withTimezone: true }),
+  // Screenshot de referência do jogador no eFootball (base64 JPEG/PNG comprimido)
+  // Usado para reconhecimento visual confiável na análise de prints do time
+  referenceImage: text("reference_image"),
 });
 
 export const insertPlayerSchema = createInsertSchema(playersTable).omit({ id: true });

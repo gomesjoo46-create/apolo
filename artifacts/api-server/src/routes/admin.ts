@@ -187,6 +187,7 @@ router.get("/admin/players", async (req, res): Promise<void> => {
       externalId: playersTable.externalId,
       syncedAt: playersTable.syncedAt,
       cardCount: count(playerCardsTable.id),
+      hasReferenceImage: sql<boolean>`(${playersTable.referenceImage} IS NOT NULL)`,
     })
     .from(playersTable)
     .leftJoin(playerCardsTable, eq(playerCardsTable.playerId, playersTable.id))
@@ -223,6 +224,38 @@ router.get("/admin/players/:id/cards", async (req, res): Promise<void> => {
     .orderBy(desc(playerCardsTable.overall));
 
   res.json({ player, cards, availableVariants: CARD_VARIANTS });
+});
+
+// PUT /api/admin/players/:id/reference-image — salva imagem de referência do jogador
+router.put("/admin/players/:id/reference-image", async (req, res): Promise<void> => {
+  const playerId = parseInt(req.params.id ?? "", 10);
+  if (isNaN(playerId)) { res.status(400).json({ error: "Invalid id" }); return; }
+
+  const { imageBase64 } = req.body as { imageBase64?: string };
+  if (!imageBase64 || typeof imageBase64 !== "string") {
+    res.status(400).json({ error: "imageBase64 é obrigatório" });
+    return;
+  }
+
+  await db
+    .update(playersTable)
+    .set({ referenceImage: imageBase64 })
+    .where(eq(playersTable.id, playerId));
+
+  res.json({ success: true });
+});
+
+// DELETE /api/admin/players/:id/reference-image — remove imagem de referência
+router.delete("/admin/players/:id/reference-image", async (req, res): Promise<void> => {
+  const playerId = parseInt(req.params.id ?? "", 10);
+  if (isNaN(playerId)) { res.status(400).json({ error: "Invalid id" }); return; }
+
+  await db
+    .update(playersTable)
+    .set({ referenceImage: null })
+    .where(eq(playersTable.id, playerId));
+
+  res.json({ success: true });
 });
 
 // POST /api/admin/player-cards — create a new card variant

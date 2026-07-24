@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { eq, and, sql } from "drizzle-orm";
+import { eq, and, sql, isNotNull } from "drizzle-orm";
 import { db, playersTable, playerCardsTable } from "@workspace/db";
 import { AnalyzeTeamBody } from "@workspace/api-zod";
 import { ai } from "@workspace/integrations-gemini-ai";
@@ -262,6 +262,29 @@ router.post("/teams/analysis", async (req, res): Promise<void> => {
   });
 });
 
+// ── Carrega imagens de referência de todos os jogadores cadastrados ───────────
+// Usadas na análise de prints para identificação visual confiável.
+async function loadPlayerReferences(): Promise<{ name: string; position: string; imageBase64: string }[]> {
+  const rows = await db
+    .select({
+      name:           playersTable.name,
+      position:       playersTable.position,
+      referenceImage: playersTable.referenceImage,
+    })
+    .from(playersTable)
+    .where(isNotNull(playersTable.referenceImage))
+    .limit(40); // cap razoável para evitar payloads gigantes
+
+  return rows
+    .filter(r => r.referenceImage && typeof r.referenceImage === "string")
+    .map(r => {
+      // Suporta tanto raw base64 quanto data URL (data:image/...;base64,...)
+      const raw = r.referenceImage!;
+      const base64 = raw.includes(",") ? raw.split(",")[1]! : raw;
+      return { name: r.name, position: r.position, imageBase64: base64 };
+    });
+}
+
 // ── Helpers para busca fuzzy de jogadores no DB ───────────────────────────────
 // Tenta casar o nome lido da imagem com jogadores do banco de dados.
 // Retorna o mapeamento nome → estilo de jogo confirmado (ou null se não encontrado).
@@ -333,17 +356,51 @@ router.post("/teams/analyze-from-image", async (req, res): Promise<void> => {
   const imgMime = (mimeType as string) || "image/jpeg";
   const knowledgeContext = buildKnowledgeContext();
 
-  // ── Etapa 1: extração de nomes/posições — APENAS texto literal da imagem ──────
+  // ── Pré-Etapa 1: carrega imagens de referência cadastradas no banco ───────────
+  const references = await loadPlayerReferences();
+  const hasRefs = references.length > 0;
+
+  // ── Etapa 1: identificação de jogadores ──────────────────────────────────────
+  // Se há imagens de referência: identificação visual confiável (refs + OCR).
+  // Se não há referências: OCR puro (copia texto da interface, sem usar conhecimento).
   let visiblePlayers: { name: string; position: string; visibleStyle?: string }[] = [];
   let extractedFormation: string | null = null;
   try {
-    const extractResponse = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
-      contents: [{
-        role: "user",
-        parts: [
-          { inlineData: { mimeType: imgMime, data: imageBase64 } },
-          { text: `Você é um sistema de OCR (leitura óptica de caracteres). Sua única função é copiar texto visível na tela — você NÃO tem conhecimento de futebol e NÃO reconhece pessoas.
+    type Part = { text: string } | { inlineData: { mimeType: string; data: string } };
+    const parts: Part[] = [];
+
+    if (hasRefs) {
+      // Imagens de referência primeiro, cada uma com seu rótulo
+      for (const ref of references) {
+        parts.push({ inlineData: { mimeType: "image/jpeg", data: ref.imageBase64 } });
+        parts.push({ text: `⬆️ IMAGEM DE REFERÊNCIA: ${ref.name} (${ref.position})` });
+      }
+    }
+
+    // Print do time a ser analisado
+    parts.push({ inlineData: { mimeType: imgMime, data: imageBase64 } });
+
+    const extractPrompt = hasRefs
+      ? `⬆️ ESTE É O PRINT DO TIME A SER ANALISADO.
+
+Acima você vê imagens de referência de jogadores cadastrados neste aplicativo, cada uma rotulada com o nome do jogador. Abaixo está o print do time no eFootball.
+
+TAREFA:
+1. Leia a formação do texto da interface do jogo.
+2. Para cada jogador visível no print, verifique se ele corresponde visualmente a alguma imagem de referência.
+   - Se houver correspondência visual clara e confiante → use o nome da referência.
+   - Se não houver correspondência ou a confiança for baixa → leia o nome do texto escrito na interface.
+   - Se não houver referência nem texto legível → omita esse jogador.
+3. NUNCA invente um nome sem base em referência visual ou texto legível na tela.
+
+Retorne SOMENTE JSON válido (sem markdown):
+{
+  "formation": "formação lida da tela ou null",
+  "players": [
+    { "name": "nome do jogador", "position": "CF/SS/LWF/RWF/AMF/CMF/DMF/LMF/RMF/CB/LB/RB/GK", "visibleStyle": "estilo se visível na tela ou null", "source": "reference|ocr" }
+  ]
+}`
+      : `Você é um sistema de OCR (leitura óptica de caracteres). Sua única função é copiar texto visível na tela — você NÃO tem conhecimento de futebol e NÃO reconhece pessoas.
 
 TAREFA: Leia a formação e os nomes escritos na interface desta captura de tela do jogo eFootball.
 
@@ -356,7 +413,7 @@ PROIBIÇÕES (qualquer violação invalida toda a resposta):
 - PROIBIDO "adivinhar" o restante de um nome abreviado ou parcialmente visível. Se viu "Palh", retorne "Palh" — não "Palhinha".
 - PROIBIDO incluir qualquer jogador cujo nome não esteja 100% legível como texto na tela.
 
-SE TIVER DÚVIDA SOBRE UM NOME: omita esse jogador. É melhor retornar menos jogadores do que retornar um nome errado.
+SE TIVER DÚVIDA SOBRE UM NOME: omita esse jogador. É melhor retornar menos do que inventar.
 
 Retorne SOMENTE JSON válido (sem markdown):
 {
@@ -364,10 +421,14 @@ Retorne SOMENTE JSON válido (sem markdown):
   "players": [
     { "name": "caracteres exatos do texto na tela", "position": "CF/SS/LWF/RWF/AMF/CMF/DMF/LMF/RMF/CB/LB/RB/GK", "visibleStyle": "texto do estilo se visível ou null" }
   ]
-}` },
-        ],
-      }],
-      config: { maxOutputTokens: 1024, thinkingConfig: { thinkingBudget: 0 } },
+}`;
+
+    parts.push({ text: extractPrompt });
+
+    const extractResponse = await ai.models.generateContent({
+      model: "gemini-2.5-flash",
+      contents: [{ role: "user", parts }],
+      config: { maxOutputTokens: 1500, thinkingConfig: { thinkingBudget: 0 } },
     });
 
     const rawExtract = extractResponse.text ?? "";
