@@ -343,16 +343,21 @@ router.post("/teams/analyze-from-image", async (req, res): Promise<void> => {
         role: "user",
         parts: [
           { inlineData: { mimeType: imgMime, data: imageBase64 } },
-          { text: `Você está vendo uma tela do jogo eFootball.
+          { text: `Você está vendo uma CAPTURA DE TELA do jogo eFootball (videogame).
 
-TAREFA: Leia APENAS os textos de nomes de jogadores que estão LITERALMENTE escritos na tela como texto legível.
+TAREFA: Extraia APENAS os nomes de jogadores que estão escritos como TEXTO LEGÍVEL na interface do jogo.
 
-REGRAS ABSOLUTAS — leia com atenção:
-1. Copie os nomes EXATAMENTE como o texto aparece escrito na imagem. Sem tradução, sem correção, sem completar nomes.
-2. PROIBIDO adivinhar ou inferir nomes com base em: aparência física do jogador, número de camisa, posição, clube, reputação ou qualquer pista visual que não seja texto escrito na tela.
-3. Se um nome não estiver claramente legível como texto na imagem, omita esse jogador — NÃO inclua no array.
-4. Se não conseguir ler nenhum nome com certeza, retorne "players": [].
-5. Estilos de jogo: copie apenas se o texto do estilo estiver visível na tela. Caso contrário, null.
+ATENÇÃO CRÍTICA — ISTO É UM VIDEOGAME:
+- Os elementos visuais são sprites/ícones de jogo, NÃO fotografias reais de pessoas.
+- É TERMINANTEMENTE PROIBIDO usar reconhecimento facial, reconhecimento de aparência, cor de cabelo, postura, número de camisa, clube ou qualquer outra pista visual para tentar adivinhar quem é o jogador.
+- Você NÃO deve "reconhecer" nenhum atleta. Você NÃO é um sistema de reconhecimento facial. Ignore completamente a aparência dos sprites.
+- A ÚNICA fonte válida de dado é o TEXTO escrito na tela da interface do jogo.
+
+REGRAS DE EXTRAÇÃO:
+1. Copie os nomes EXATAMENTE como o texto aparece na tela. Sem correção, sem tradução, sem completar nomes abreviados.
+2. Se um nome não estiver claramente visível como texto na interface, NÃO inclua esse jogador no array. Omita-o.
+3. Se não conseguir ler nenhum nome com certeza, retorne "players": [].
+4. Estilos de jogo: copie apenas se o texto do estilo estiver explicitamente escrito na tela. Caso contrário, null.
 
 Retorne SOMENTE JSON válido (sem markdown, sem explicações):
 {
@@ -404,11 +409,9 @@ Retorne SOMENTE JSON válido (sem markdown, sem explicações):
   const confirmedPlayers   = classifiedPlayers.filter(p => p.dbConfirmed);
   const unconfirmedPlayers = classifiedPlayers.filter(p => !p.dbConfirmed);
 
-  // Monta contexto de jogadores para o prompt de análise
-  const playerContextLines = classifiedPlayers.map(p => {
-    if (!p.dbConfirmed) {
-      return `  - "${p.name}" (${p.position}) [NOME NÃO ENCONTRADO NO BANCO — pode estar errado ou ilegível]`;
-    }
+  // Monta contexto APENAS com jogadores confirmados no banco — nomes não reconhecidos
+  // são completamente omitidos do prompt para que a IA não os mencione nem invente contexto.
+  const playerContextLines = confirmedPlayers.map(p => {
     const styleSource = p.visibleStyle
       ? `[estilo visível: ${p.visibleStyle}]`
       : p.playingStyle
@@ -418,28 +421,33 @@ Retorne SOMENTE JSON válido (sem markdown, sem explicações):
     return `  - ${p.name} (${p.position})${ovr} ${styleSource}`;
   });
 
+  // Informa apenas a QUANTIDADE de não-identificados, sem revelar os nomes inventados
   const unconfirmedNote = unconfirmedPlayers.length > 0
-    ? `\nJOGADORES COM NOME NÃO RECONHECIDO (${unconfirmedPlayers.length}): ${unconfirmedPlayers.map(p => `"${p.name}"`).join(", ")}\n`
+    ? `\nATENÇÃO: ${unconfirmedPlayers.length} jogador(es) aparece(m) no print mas o nome não foi identificado no banco de dados. NÃO mencione nenhum nome para eles. Na análise, diga apenas que há jogadores não cadastrados e peça ao usuário para informar quem são.\n`
     : "";
 
   const playerBlock = playerContextLines.length > 0
-    ? `JOGADORES LIDOS DA IMAGEM:\n${playerContextLines.join("\n")}\n${unconfirmedNote}\n`
-    : "";
+    ? `JOGADORES CONFIRMADOS NO BANCO:\n${playerContextLines.join("\n")}\n${unconfirmedNote}\n`
+    : unconfirmedNote
+      ? `(Nenhum jogador confirmado no banco ainda)\n${unconfirmedNote}\n`
+      : "";
 
   const prompt = `Você é APOLO. Está olhando para um print do time de um amigo no eFootball.
 
 ${playerBlock}${knowledgeContext}
 
-=== REGRAS ABSOLUTAS DE ANÁLISE ===
-1. APENAS jogadores marcados como [estilo visível] ou [estilo DB] têm estilo confirmado. Use-os.
-2. Jogadores com [NOME NÃO ENCONTRADO NO BANCO]: NÃO os analise, NÃO suponha quem são, NÃO invente estilo. Mencione apenas que o nome não foi reconhecido.
-3. Jogadores com [estilo: NÃO CONFIRMADO]: mencione o nome mas não recomende estilo.
-4. NUNCA diga "você precisa de Destruidor/Lateral Ofensivo/etc." sem confirmação do banco.
+=== REGRAS ABSOLUTAS DE ANÁLISE — NUNCA QUEBRE ===
+1. OS ÚNICOS JOGADORES QUE EXISTEM SÃO OS LISTADOS ACIMA. Não existe nenhum outro.
+2. PROIBIDO mencionar qualquer nome de jogador que não esteja na lista acima. Zero exceções. Não mencione Koulibaly, James Rodríguez, Davies, Dest, Messi, Ronaldo, ou qualquer outro nome famoso que não esteja explicitamente na lista.
+3. Se há jogadores não cadastrados (indicado na nota de ATENÇÃO acima): diga apenas "há X jogadores no seu time que não estão cadastrados aqui — me diz quem são pra eu analisar o time completo". Não invente quem são.
+4. APENAS jogadores com [estilo visível] ou [estilo DB] têm estilo confirmado.
+5. Jogadores com [estilo: NÃO CONFIRMADO]: mencione o nome mas não atribua estilo.
+6. NUNCA diga "você precisa de Destruidor/Lateral Ofensivo/etc." sem confirmação do banco.
 
 Tom: direto, frases curtas, linguagem cotidiana de quem joga o jogo.
 
 === O QUE FAZER ===
-Analise com base APENAS nos dados confirmados. Para jogadores não reconhecidos, diga claramente que precisa confirmar o nome. Avalie cada setor de 1 a 10.
+Analise com base APENAS nos jogadores confirmados listados. Avalie cada setor de 1 a 10.
 
 === FORMATO ===
 Só JSON válido. Sem markdown.
