@@ -733,4 +733,117 @@ router.post("/admin/scrape-pesdb/phase2", async (req, res): Promise<void> => {
   }
 });
 
+// ── POST /api/admin/restore-players ──────────────────────────────────────────
+// Restaura todos os jogadores e cartas do seed JSON embutido no servidor.
+// Útil para sincronizar o banco de produção depois de um novo deploy.
+// Seguro: upsert via ON CONFLICT — não duplica dados já existentes.
+router.post("/admin/restore-players", async (_req, res): Promise<void> => {
+  try {
+    const fs   = await import("node:fs/promises");
+    const path = await import("node:path");
+    const { fileURLToPath } = await import("node:url");
+
+    const __dirname = path.dirname(fileURLToPath(import.meta.url));
+    const seedDir   = path.join(__dirname, "../seeds");
+
+    // ── 1. players ──────────────────────────────────────────────────────────
+    const playerRows = JSON.parse(
+      await fs.readFile(path.join(seedDir, "players.json"), "utf8")
+    ) as Array<{
+      id: number; name: string; club: string; position: string;
+      nationality: string | null; age: number | null; jersey_number: number | null;
+      external_id: string | null; api_team_id: number | null;
+    }>;
+
+    let playersInserted = 0;
+    const CHUNK = 200;
+    for (let i = 0; i < playerRows.length; i += CHUNK) {
+      const chunk = playerRows.slice(i, i + CHUNK);
+      const values = chunk.map(r => ({
+        id:           r.id,
+        name:         r.name,
+        club:         r.club,
+        position:     r.position,
+        nationality:  r.nationality ?? null,
+        age:          r.age ?? null,
+        jerseyNumber: r.jersey_number ?? null,
+        externalId:   r.external_id ?? null,
+        apiTeamId:    r.api_team_id ?? null,
+      }));
+      await db.insert(playersTable).values(values)
+        .onConflictDoUpdate({
+          target: playersTable.id,
+          set: {
+            name:        sql`excluded.name`,
+            club:        sql`excluded.club`,
+            position:    sql`excluded.position`,
+            nationality: sql`excluded.nationality`,
+            age:         sql`excluded.age`,
+          },
+        });
+      playersInserted += chunk.length;
+    }
+
+    // ── 2. player_cards ─────────────────────────────────────────────────────
+    const cardRows = JSON.parse(
+      await fs.readFile(path.join(seedDir, "player_cards.json"), "utf8")
+    ) as Array<{
+      id: number; player_id: number; variant: string; overall: number | null;
+      pace: number | null; shooting: number | null; passing: number | null;
+      dribbling: number | null; defending: number | null; physical: number | null;
+      growth_type: string | null; max_pace: number | null; max_shooting: number | null;
+      max_passing: number | null; max_dribbling: number | null; max_defending: number | null;
+      max_physical: number | null; skills: string[] | null; source: string | null;
+      playing_style: string | null;
+    }>;
+
+    let cardsInserted = 0;
+    for (let i = 0; i < cardRows.length; i += CHUNK) {
+      const chunk = cardRows.slice(i, i + CHUNK);
+      const values = chunk.map(r => ({
+        id:           r.id,
+        playerId:     r.player_id,
+        variant:      r.variant || "Base",
+        overall:      r.overall ?? null,
+        pace:         r.pace ?? null,
+        shooting:     r.shooting ?? null,
+        passing:      r.passing ?? null,
+        dribbling:    r.dribbling ?? null,
+        defending:    r.defending ?? null,
+        physical:     r.physical ?? null,
+        growthType:   r.growth_type ?? null,
+        maxPace:      r.max_pace ?? null,
+        maxShooting:  r.max_shooting ?? null,
+        maxPassing:   r.max_passing ?? null,
+        maxDribbling: r.max_dribbling ?? null,
+        maxDefending: r.max_defending ?? null,
+        maxPhysical:  r.max_physical ?? null,
+        skills:       r.skills ?? null,
+        source:       r.source ?? "generated",
+        playingStyle: r.playing_style ?? null,
+      }));
+      await db.insert(playerCardsTable).values(values)
+        .onConflictDoUpdate({
+          target: [playerCardsTable.playerId, playerCardsTable.variant],
+          set: {
+            overall:      sql`excluded.overall`,
+            pace:         sql`excluded.pace`,
+            shooting:     sql`excluded.shooting`,
+            passing:      sql`excluded.passing`,
+            dribbling:    sql`excluded.dribbling`,
+            defending:    sql`excluded.defending`,
+            physical:     sql`excluded.physical`,
+            playingStyle: sql`excluded.playing_style`,
+          },
+        });
+      cardsInserted += chunk.length;
+    }
+
+    res.json({ ok: true, playersInserted, cardsInserted });
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : String(e);
+    res.status(500).json({ error: msg });
+  }
+});
+
 export default router;
