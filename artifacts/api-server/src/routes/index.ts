@@ -11,6 +11,7 @@ import suggestionsRouter from "./suggestions";
 import managerSuggestionsRouter from "./manager-suggestions";
 import cardsRouter from "./cards";
 import ttsRouter from "./tts";
+import tacticsRouter from "./tactics";
 import analyticsRouter from "./analytics";
 import feedbackRouter from "./feedback";
 
@@ -30,5 +31,6 @@ router.use(catalogRouter);
 router.use(teamsRouter);
 router.use(adminRouter);
 router.use(ttsRouter);
+router.use(tacticsRouter);
 
 export default router;
