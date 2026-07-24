@@ -1,3 +1,10 @@
 <svg width="180" height="180" viewBox="0 0 180 180" fill="none" xmlns="http://www.w3.org/2000/svg">
-<rect width="180" height="180" rx="36" fill="#FF3C00"/>
+  <!-- Fundo escuro arredondado -->
+  <rect width="180" height="180" rx="36" fill="#0f1117"/>
+  <!-- Escudo APOLO em verde -->
+  <path d="M90 28 L140 50 L140 100 Q140 135 90 155 Q40 135 40 100 L40 50 Z" fill="#22c55e"/>
+  <!-- Detalhe interno do escudo -->
+  <path d="M90 40 L128 58 L128 100 Q128 126 90 143 Q52 126 52 100 L52 58 Z" fill="#0f1117"/>
+  <!-- Letra A centralizada -->
+  <text x="90" y="115" font-family="Arial, sans-serif" font-weight="900" font-size="58" fill="#22c55e" text-anchor="middle" letter-spacing="-2">A</text>
 </svg>
