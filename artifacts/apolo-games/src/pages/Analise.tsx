@@ -851,14 +851,13 @@ export default function Analise() {
           .join("\n")
       : "";
 
-    // Nomes lidos da imagem mas não encontrados no banco
-    const unconfirmedLines = result.unconfirmedNames?.length
-      ? result.unconfirmedNames
-          .map(p => `  - "${p.name}" (${p.position}) [NOME NÃO RECONHECIDO — pergunte o nome correto]`)
-          .join("\n")
+    // Jogadores não confirmados: passa SÓ a quantidade, nunca os nomes inventados
+    const unconfirmedCount = result.unconfirmedNames?.length ?? 0;
+    const unconfirmedNote = unconfirmedCount > 0
+      ? `\nATENÇÃO: ${unconfirmedCount} jogador(es) no print não estão cadastrados. Pergunte ao usuário quem são — NÃO mencione nenhum nome.`
       : "";
 
-    const playerContext = [confirmedLines, unconfirmedLines].filter(Boolean).join("\n") || undefined;
+    const playerContext = [confirmedLines, unconfirmedNote].filter(Boolean).join("\n") || undefined;
 
     setChatMessages([]);
     setChatOpen(true);

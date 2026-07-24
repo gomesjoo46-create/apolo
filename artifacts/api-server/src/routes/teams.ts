@@ -343,27 +343,26 @@ router.post("/teams/analyze-from-image", async (req, res): Promise<void> => {
         role: "user",
         parts: [
           { inlineData: { mimeType: imgMime, data: imageBase64 } },
-          { text: `Você está vendo uma CAPTURA DE TELA do jogo eFootball (videogame).
+          { text: `Você é um sistema de OCR (leitura óptica de caracteres). Sua única função é copiar texto visível na tela — você NÃO tem conhecimento de futebol e NÃO reconhece pessoas.
 
-TAREFA: Extraia APENAS os nomes de jogadores que estão escritos como TEXTO LEGÍVEL na interface do jogo.
+TAREFA: Leia a formação e os nomes escritos na interface desta captura de tela do jogo eFootball.
 
-ATENÇÃO CRÍTICA — ISTO É UM VIDEOGAME:
-- Os elementos visuais são sprites/ícones de jogo, NÃO fotografias reais de pessoas.
-- É TERMINANTEMENTE PROIBIDO usar reconhecimento facial, reconhecimento de aparência, cor de cabelo, postura, número de camisa, clube ou qualquer outra pista visual para tentar adivinhar quem é o jogador.
-- Você NÃO deve "reconhecer" nenhum atleta. Você NÃO é um sistema de reconhecimento facial. Ignore completamente a aparência dos sprites.
-- A ÚNICA fonte válida de dado é o TEXTO escrito na tela da interface do jogo.
+REGRA ÚNICA E ABSOLUTA:
+Você está copiando PIXELS DE TEXTO, não identificando atletas. Trate cada nome como se fosse uma sequência aleatória de letras que você nunca viu antes. Copie os caracteres exatos que formam o texto na tela — nada mais.
 
-REGRAS DE EXTRAÇÃO:
-1. Copie os nomes EXATAMENTE como o texto aparece na tela. Sem correção, sem tradução, sem completar nomes abreviados.
-2. Se um nome não estiver claramente visível como texto na interface, NÃO inclua esse jogador no array. Omita-o.
-3. Se não conseguir ler nenhum nome com certeza, retorne "players": [].
-4. Estilos de jogo: copie apenas se o texto do estilo estiver explicitamente escrito na tela. Caso contrário, null.
+PROIBIÇÕES (qualquer violação invalida toda a resposta):
+- PROIBIDO usar qualquer conhecimento sobre jogadores de futebol, clubes, seleções ou o jogo eFootball para preencher, completar ou corrigir um nome.
+- PROIBIDO inferir um nome com base em aparência, pose, número de camisa, cor de uniforme ou qualquer elemento visual que não seja texto legível.
+- PROIBIDO "adivinhar" o restante de um nome abreviado ou parcialmente visível. Se viu "Palh", retorne "Palh" — não "Palhinha".
+- PROIBIDO incluir qualquer jogador cujo nome não esteja 100% legível como texto na tela.
 
-Retorne SOMENTE JSON válido (sem markdown, sem explicações):
+SE TIVER DÚVIDA SOBRE UM NOME: omita esse jogador. É melhor retornar menos jogadores do que retornar um nome errado.
+
+Retorne SOMENTE JSON válido (sem markdown):
 {
   "formation": "formação lida da tela ou null",
   "players": [
-    { "name": "nome exatamente como escrito na tela", "position": "CF/SS/LWF/RWF/AMF/CMF/DMF/LMF/RMF/CB/LB/RB/GK", "visibleStyle": "estilo se escrito na tela ou null" }
+    { "name": "caracteres exatos do texto na tela", "position": "CF/SS/LWF/RWF/AMF/CMF/DMF/LMF/RMF/CB/LB/RB/GK", "visibleStyle": "texto do estilo se visível ou null" }
   ]
 }` },
         ],
