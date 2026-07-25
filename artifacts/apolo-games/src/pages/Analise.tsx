@@ -66,22 +66,41 @@ interface ExtractedPlayer { name: string; position: string; }
 
 // ── Google Cloud TTS — Neural2 pt-BR via backend ─────────────────────────────
 //
-// Chama POST /api/tts → retorna base64 MP3 → toca com HTMLAudioElement.
-// Qualidade consistente em qualquer dispositivo (Neural2-C, voz masculina natural).
+// Chama POST /api/tts → retorna base64 MP3 → decodifica via Web Audio API.
+// Web Audio API funciona no iOS Safari mesmo após operações async, ao contrário
+// de HTMLAudioElement.play() que o iOS bloqueia quando não é chamado diretamente
+// de um gesto do usuário (sem await no meio).
+
+// Singleton AudioContext — criado uma vez, reutilizado em toda a sessão.
+let _sharedAudioCtx: AudioContext | null = null;
+function getAudioCtx(): AudioContext {
+  if (!_sharedAudioCtx) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const AC = window.AudioContext ?? (window as any).webkitAudioContext;
+    _sharedAudioCtx = new AC();
+  }
+  return _sharedAudioCtx;
+}
+
+function base64ToArrayBuffer(b64: string): ArrayBuffer {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes.buffer;
+}
 
 function useTTS() {
   const [loading, setLoading]   = useState(false);
   const [playing, setPlaying]   = useState(false);
   const [error, setError]       = useState<string | null>(null);
   const [speed, setSpeedState]  = useState<1 | 1.5 | 2>(1);
-  const audioRef                = useRef<HTMLAudioElement | null>(null);
+  const sourceRef               = useRef<AudioBufferSourceNode | null>(null);
   const speedRef                = useRef<1 | 1.5 | 2>(1);
 
   const stop = useCallback(() => {
-    if (audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current.src = "";
-      audioRef.current = null;
+    if (sourceRef.current) {
+      try { sourceRef.current.stop(); } catch { /* já parou */ }
+      sourceRef.current = null;
     }
     setLoading(false);
     setPlaying(false);
@@ -90,13 +109,21 @@ function useTTS() {
   const setSpeed = useCallback((s: 1 | 1.5 | 2) => {
     speedRef.current = s;
     setSpeedState(s);
-    if (audioRef.current) audioRef.current.playbackRate = s;
+    // AudioBufferSourceNode.playbackRate é um AudioParam — atualiza em tempo real
+    if (sourceRef.current) sourceRef.current.playbackRate.value = s;
   }, []);
 
   const speak = useCallback(async (text: string) => {
     stop();
     setError(null);
     setLoading(true);
+
+    // ⚑ iOS Safari: resume() DEVE ser chamado aqui (ainda no contexto do gesto)
+    // antes de qualquer await. Isso desbloqueia o AudioContext para a sessão inteira.
+    const ctx = getAudioCtx();
+    if (ctx.state === "suspended") {
+      try { await ctx.resume(); } catch { /* ignora */ }
+    }
 
     try {
       const resp = await fetch(api("/tts"), {
@@ -112,19 +139,18 @@ function useTTS() {
 
       const { audioContent } = await resp.json() as { audioContent: string };
 
-      const audio = new Audio(`data:audio/mpeg;base64,${audioContent}`);
-      audio.playbackRate = speedRef.current;
-      audioRef.current = audio;
+      const arrayBuffer = base64ToArrayBuffer(audioContent);
+      const audioBuffer = await ctx.decodeAudioData(arrayBuffer);
 
-      audio.onplaying = () => { setLoading(false); setPlaying(true); };
-      audio.onended   = () => { setPlaying(false); audioRef.current = null; };
-      audio.onerror   = () => {
-        setError("Erro ao reproduzir áudio.");
-        setLoading(false);
-        setPlaying(false);
-      };
-
-      await audio.play();
+      const source = ctx.createBufferSource();
+      source.buffer = audioBuffer;
+      source.playbackRate.value = speedRef.current;
+      source.connect(ctx.destination);
+      source.onended = () => { setPlaying(false); sourceRef.current = null; };
+      sourceRef.current = source;
+      source.start(0);
+      setLoading(false);
+      setPlaying(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao gerar áudio.");
       setLoading(false);

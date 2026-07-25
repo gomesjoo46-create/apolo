@@ -1,5 +1,6 @@
 import React, { useState, useCallback, useEffect } from "react";
 import { Sidebar } from "./Sidebar";
+import { InAppBrowserBanner } from "./InAppBrowserBanner";
 import { Menu, Search, Bell, X, LineChart, Instagram } from "lucide-react";
 import { Link } from "wouter";
 import { useAuth } from "@/context/AuthContext";
@@ -64,7 +65,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const closeSidebar = useCallback(() => setMobileOpen(false), []);
 
   return (
-    <div className="flex min-h-screen bg-background text-foreground font-sans">
+    <div className="flex min-h-screen min-h-dvh bg-background text-foreground font-sans">
       {/* ── Desktop sidebar (always visible ≥ md) ── */}
       <div className="hidden md:flex">
         <Sidebar onNavigate={undefined} />
@@ -128,6 +129,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
+        <InAppBrowserBanner />
         <NotificationBar />
 
         <main className="flex-1 overflow-auto">
