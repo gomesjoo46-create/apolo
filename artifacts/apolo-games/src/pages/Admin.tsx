@@ -1289,6 +1289,183 @@ function UserFeedbackPanel({ adminKey }: { adminKey: string }) {
 }
 
 // ────────────────────────────────────────────────────────────
+// Users panel
+// ────────────────────────────────────────────────────────────
+function UsersPanel({ adminKey }: { adminKey: string }) {
+  const [users, setUsers] = useState<{ id: number; username: string }[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [newUsername, setNewUsername] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+  const [resetId, setResetId] = useState<number | null>(null);
+  const [resetPwd, setResetPwd] = useState("");
+  const [resetting, setResetting] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    const r = await adminFetch("/admin/users", adminKey);
+    const d = await r.json() as { users: { id: number; username: string }[] };
+    setUsers(d.users ?? []);
+    setLoading(false);
+  }, [adminKey]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  async function createUser(e: React.FormEvent) {
+    e.preventDefault();
+    setError(""); setSuccess(""); setCreating(true);
+    try {
+      const r = await adminFetch("/admin/users", adminKey, {
+        method: "POST",
+        body: JSON.stringify({ username: newUsername.trim(), password: newPassword }),
+      });
+      const d = await r.json() as { user?: { username: string }; error?: string };
+      if (!r.ok) { setError(d.error ?? "Erro ao criar usuário"); return; }
+      setSuccess(`Usuário "${d.user?.username}" criado com sucesso!`);
+      setNewUsername(""); setNewPassword("");
+      void load();
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  async function deleteUser(id: number, username: string) {
+    if (!confirm(`Remover o usuário "${username}"?`)) return;
+    await adminFetch(`/admin/users/${id}`, adminKey, { method: "DELETE" });
+    void load();
+  }
+
+  async function resetPassword(id: number) {
+    if (!resetPwd || resetPwd.length < 6) { setError("Senha deve ter pelo menos 6 caracteres"); return; }
+    setError(""); setResetting(true);
+    try {
+      const r = await adminFetch(`/admin/users/${id}/reset-password`, adminKey, {
+        method: "POST",
+        body: JSON.stringify({ password: resetPwd }),
+      });
+      const d = await r.json() as { ok?: boolean; error?: string };
+      if (!r.ok) { setError(d.error ?? "Erro ao redefinir senha"); return; }
+      setSuccess("Senha redefinida com sucesso!");
+      setResetId(null); setResetPwd("");
+    } finally {
+      setResetting(false);
+    }
+  }
+
+  return (
+    <div className="space-y-6 max-w-2xl">
+      <div>
+        <h2 className="text-lg font-bold text-white mb-1">Gerenciar Acesso</h2>
+        <p className="text-sm text-gray-500">
+          O registro público está <span className="text-red-400 font-semibold">desabilitado</span>.
+          Crie contas individualmente para cada pessoa que deve ter acesso ao app.
+        </p>
+      </div>
+
+      {/* Criar usuário */}
+      <div className="bg-gray-900 border border-gray-800 rounded-xl p-5">
+        <h3 className="font-semibold text-white mb-4">Criar novo usuário</h3>
+        <form onSubmit={createUser} className="space-y-3">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="text-xs text-gray-400 uppercase tracking-wide block mb-1">Usuário</label>
+              <input
+                type="text" value={newUsername} onChange={e => setNewUsername(e.target.value)}
+                required minLength={3} placeholder="ex: joao_silva"
+                className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:border-green-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="text-xs text-gray-400 uppercase tracking-wide block mb-1">Senha</label>
+              <input
+                type="text" value={newPassword} onChange={e => setNewPassword(e.target.value)}
+                required minLength={6} placeholder="mín. 6 caracteres"
+                className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:border-green-500 focus:outline-none"
+              />
+            </div>
+          </div>
+          {error && <p className="text-sm text-red-400">{error}</p>}
+          {success && <p className="text-sm text-green-400">{success}</p>}
+          <button type="submit" disabled={creating}
+            className="px-4 py-2 bg-green-500 hover:bg-green-400 disabled:opacity-50 text-black text-sm font-bold rounded-lg transition-colors">
+            {creating ? "Criando…" : "Criar Usuário"}
+          </button>
+        </form>
+      </div>
+
+      {/* Lista de usuários */}
+      <div className="bg-gray-900 border border-gray-800 rounded-xl overflow-hidden">
+        <div className="px-5 py-3 border-b border-gray-800">
+          <h3 className="font-semibold text-white">Usuários ativos ({users.length})</h3>
+        </div>
+        {loading ? (
+          <div className="py-8 text-center text-gray-500 text-sm">Carregando…</div>
+        ) : users.length === 0 ? (
+          <div className="py-8 text-center text-gray-500 text-sm">Nenhum usuário cadastrado.</div>
+        ) : (
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-gray-800/60">
+                <th className="text-left px-5 py-3 text-xs text-gray-500 uppercase tracking-wide">Usuário</th>
+                <th className="text-left px-5 py-3 text-xs text-gray-500 uppercase tracking-wide">ID</th>
+                <th className="px-5 py-3"></th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-800/40">
+              {users.map(u => (
+                <React.Fragment key={u.id}>
+                  <tr className="hover:bg-gray-800/30 transition-colors">
+                    <td className="px-5 py-3 font-medium text-white">{u.username}</td>
+                    <td className="px-5 py-3 text-gray-600 font-mono text-xs">#{u.id}</td>
+                    <td className="px-5 py-3 text-right">
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          onClick={() => { setResetId(resetId === u.id ? null : u.id); setResetPwd(""); setError(""); setSuccess(""); }}
+                          className="px-3 py-1 text-xs border border-blue-500/30 text-blue-400 hover:bg-blue-500/10 rounded-lg transition-colors">
+                          Senha
+                        </button>
+                        <button
+                          onClick={() => void deleteUser(u.id, u.username)}
+                          className="px-3 py-1 text-xs border border-red-500/30 text-red-400 hover:bg-red-500/10 rounded-lg transition-colors">
+                          Remover
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                  {resetId === u.id && (
+                    <tr className="bg-blue-950/20">
+                      <td colSpan={3} className="px-5 py-3">
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text" value={resetPwd} onChange={e => setResetPwd(e.target.value)}
+                            placeholder="Nova senha (mín. 6 chars)"
+                            className="flex-1 bg-gray-800 border border-gray-700 rounded-lg px-3 py-1.5 text-sm text-white focus:border-blue-500 focus:outline-none"
+                          />
+                          <button onClick={() => void resetPassword(u.id)} disabled={resetting}
+                            className="px-3 py-1.5 text-xs bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white rounded-lg font-medium transition-colors">
+                            {resetting ? "Salvando…" : "Salvar"}
+                          </button>
+                          <button onClick={() => { setResetId(null); setResetPwd(""); }}
+                            className="text-gray-500 hover:text-white text-lg leading-none px-1">×</button>
+                        </div>
+                        {error && <p className="text-xs text-red-400 mt-1">{error}</p>}
+                        {success && <p className="text-xs text-green-400 mt-1">{success}</p>}
+                      </td>
+                    </tr>
+                  )}
+                </React.Fragment>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ────────────────────────────────────────────────────────────
 // Main Admin page
 // ────────────────────────────────────────────────────────────
 export default function Admin() {
@@ -1296,7 +1473,7 @@ export default function Admin() {
     const stored = getStoredKey();
     return stored || null;
   });
-  const [tab, setTab] = useState<"sync" | "players" | "suggestions" | "managers" | "pesdb" | "analytics" | "feedback">("sync");
+  const [tab, setTab] = useState<"sync" | "players" | "suggestions" | "managers" | "pesdb" | "analytics" | "feedback" | "users">("sync");
   const [stats, setStats] = useState<{ totalPlayers: number; totalCards: number } | null>(null);
   const [players, setPlayers] = useState<AdminPlayer[]>([]);
   const [total, setTotal] = useState(0);
@@ -1376,7 +1553,7 @@ export default function Admin() {
       {/* Tabs */}
       <div className="border-b border-gray-800 px-6">
         <div className="flex gap-1">
-          {([["sync", "Sincronização"], ["players", "Jogadores & Cartas"], ["suggestions", "Sugestões de Carta"], ["managers", "Técnicos"], ["pesdb", "Import pesdb"], ["analytics", "📊 Analytics"], ["feedback", "💬 Feedback"]] as const).map(([k, label]) => (
+          {([["sync", "Sincronização"], ["players", "Jogadores & Cartas"], ["suggestions", "Sugestões de Carta"], ["managers", "Técnicos"], ["pesdb", "Import pesdb"], ["analytics", "📊 Analytics"], ["feedback", "💬 Feedback"], ["users", "👥 Usuários"]] as const).map(([k, label]) => (
             <button key={k} onClick={() => setTab(k)}
               className={`px-4 py-3 text-sm font-medium border-b-2 transition-colors ${tab === k ? "border-green-500 text-green-400" : "border-transparent text-gray-500 hover:text-gray-300"}`}>
               {label}
@@ -1396,6 +1573,7 @@ export default function Admin() {
         {tab === "pesdb" && <PesdbPanel adminKey={key} />}
         {tab === "analytics" && <AnalyticsPanel adminKey={key} />}
         {tab === "feedback" && <UserFeedbackPanel adminKey={key} />}
+        {tab === "users" && <UsersPanel adminKey={key} />}
 
         {tab === "players" && (
           <div className="space-y-4">

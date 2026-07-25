@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { eq, like, and, desc, count, sql } from "drizzle-orm";
-import { db, playersTable, playerCardsTable, cardSuggestionsTable, managersTable, CARD_VARIANTS } from "@workspace/db";
+import bcrypt from "bcryptjs";
+import { db, playersTable, playerCardsTable, cardSuggestionsTable, managersTable, usersTable, CARD_VARIANTS } from "@workspace/db";
 import { status as pesdbStatus, startPhase1, runPhase2Batch, stopScrape } from "../scripts/scrape-pesdb.js";
 
 const router = Router();
@@ -877,6 +878,68 @@ router.post("/admin/restore-players", async (_req, res): Promise<void> => {
     const msg = e instanceof Error ? e.message : String(e);
     res.status(500).json({ error: msg });
   }
+});
+
+// ── GET /api/admin/users ──────────────────────────────────────────────────────
+router.get("/admin/users", async (_req, res): Promise<void> => {
+  const users = await db
+    .select({ id: usersTable.id, username: usersTable.username })
+    .from(usersTable)
+    .orderBy(usersTable.username);
+  res.json({ users });
+});
+
+// ── POST /api/admin/users — cria um novo usuário ──────────────────────────────
+router.post("/admin/users", async (req, res): Promise<void> => {
+  const { username, password } = (req.body ?? {}) as { username?: string; password?: string };
+  if (!username?.trim() || !password) {
+    res.status(400).json({ error: "username e password são obrigatórios" });
+    return;
+  }
+  if (username.trim().length < 3) {
+    res.status(400).json({ error: "username deve ter pelo menos 3 caracteres" });
+    return;
+  }
+  if (password.length < 6) {
+    res.status(400).json({ error: "senha deve ter pelo menos 6 caracteres" });
+    return;
+  }
+  const [existing] = await db
+    .select({ id: usersTable.id })
+    .from(usersTable)
+    .where(eq(usersTable.username, username.trim()));
+  if (existing) {
+    res.status(409).json({ error: "Username já está em uso" });
+    return;
+  }
+  const passwordHash = await bcrypt.hash(password, 10);
+  const [user] = await db
+    .insert(usersTable)
+    .values({ username: username.trim(), passwordHash })
+    .returning({ id: usersTable.id, username: usersTable.username });
+  res.status(201).json({ user });
+});
+
+// ── DELETE /api/admin/users/:id — remove usuário ─────────────────────────────
+router.delete("/admin/users/:id", async (req, res): Promise<void> => {
+  const id = parseInt(req.params.id ?? "", 10);
+  if (!id) { res.status(400).json({ error: "ID inválido" }); return; }
+  await db.delete(usersTable).where(eq(usersTable.id, id));
+  res.json({ ok: true });
+});
+
+// ── POST /api/admin/users/:id/reset-password — redefine senha ────────────────
+router.post("/admin/users/:id/reset-password", async (req, res): Promise<void> => {
+  const id = parseInt(req.params.id ?? "", 10);
+  const { password } = (req.body ?? {}) as { password?: string };
+  if (!id) { res.status(400).json({ error: "ID inválido" }); return; }
+  if (!password || password.length < 6) {
+    res.status(400).json({ error: "Nova senha deve ter pelo menos 6 caracteres" });
+    return;
+  }
+  const passwordHash = await bcrypt.hash(password, 10);
+  await db.update(usersTable).set({ passwordHash }).where(eq(usersTable.id, id));
+  res.json({ ok: true });
 });
 
 export default router;

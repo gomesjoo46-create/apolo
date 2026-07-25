@@ -14,38 +14,9 @@ function signToken(userId: number, username: string): string {
   return jwt.sign({ userId, username }, jwtSecret(), { expiresIn: "30d" });
 }
 
-// ── POST /api/auth/register ───────────────────────────────────────────────
-router.post("/auth/register", async (req: Request, res: Response): Promise<void> => {
-  const { username, password } = (req.body ?? {}) as { username?: string; password?: string };
-  if (!username?.trim() || !password) {
-    res.status(400).json({ error: "username e password são obrigatórios" });
-    return;
-  }
-  if (username.trim().length < 3) {
-    res.status(400).json({ error: "username deve ter pelo menos 3 caracteres" });
-    return;
-  }
-  if (password.length < 6) {
-    res.status(400).json({ error: "password deve ter pelo menos 6 caracteres" });
-    return;
-  }
-
-  const [existing] = await db
-    .select({ id: usersTable.id })
-    .from(usersTable)
-    .where(eq(usersTable.username, username.trim()));
-  if (existing) {
-    res.status(409).json({ error: "Username já está em uso" });
-    return;
-  }
-
-  const passwordHash = await bcrypt.hash(password, 10);
-  const [user] = await db
-    .insert(usersTable)
-    .values({ username: username.trim(), passwordHash })
-    .returning({ id: usersTable.id, username: usersTable.username });
-
-  res.status(201).json({ token: signToken(user!.id, user!.username), user });
+// ── POST /api/auth/register — DESABILITADO (registro público encerrado) ──────
+router.post("/auth/register", (_req: Request, res: Response): void => {
+  res.status(403).json({ error: "Registro público encerrado. Solicite acesso ao administrador." });
 });
 
 // ── POST /api/auth/login ──────────────────────────────────────────────────

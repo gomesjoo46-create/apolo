@@ -21,6 +21,7 @@ import Admin from '@/pages/Admin';
 import SugerirCarta from '@/pages/SugerirCarta';
 import Feedback from '@/pages/Feedback';
 import { AuthProvider } from '@/context/AuthContext';
+import { LoginGate } from '@/components/auth/LoginGate';
 import { useAnalytics } from '@/hooks/use-analytics';
 
 const queryClient = new QueryClient({
@@ -66,9 +67,11 @@ function App() {
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
         <TooltipProvider>
-          <WouterRouter hook={useHashLocation}>
-            <Router />
-          </WouterRouter>
+          <LoginGate>
+            <WouterRouter hook={useHashLocation}>
+              <Router />
+            </WouterRouter>
+          </LoginGate>
           <Toaster theme="dark" position="top-right" />
         </TooltipProvider>
       </AuthProvider>
