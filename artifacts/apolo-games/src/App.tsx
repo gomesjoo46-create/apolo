@@ -67,11 +67,9 @@ function App() {
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
         <TooltipProvider>
-          <LoginGate>
-            <WouterRouter hook={useHashLocation}>
-              <Router />
-            </WouterRouter>
-          </LoginGate>
+          <WouterRouter hook={useHashLocation}>
+            <Router />
+          </WouterRouter>
           <Toaster theme="dark" position="top-right" />
         </TooltipProvider>
       </AuthProvider>
