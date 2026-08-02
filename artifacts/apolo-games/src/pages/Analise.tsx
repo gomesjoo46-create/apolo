@@ -712,6 +712,7 @@ interface ChatMessage { role: "user" | "model"; text: string; isGreeting?: boole
 // ── Main page ─────────────────────────────────────────────────────────────────
 export default function Analise() {
   const { user } = useAuth();
+  const analysisRef = useRef<HTMLDivElement>(null);
   const [selectedPlayers, setSelectedPlayers] = useState<Player[]>([]);
   const [formation, setFormation] = useState<string>("");
   const [pickerOpen, setPickerOpen]       = useState(false);
@@ -856,6 +857,12 @@ export default function Analise() {
     setScreenshotMimeType(imageMimeType);
     if (result.formation) setFormation(result.formation);
     tts.stop();
+    // Aguarda o Dialog fechar completamente (animação ~250ms) antes de rolar
+    // para a análise — evita a tela preta em mobile causada pelo scroll bloqueado
+    // durante a transição do Dialog (especialmente no iOS Safari).
+    setTimeout(() => {
+      analysisRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 350);
     // Abre o chat automaticamente com greeting gerado pela IA
     void openChatAfterAnalysis(result, imageBase64, imageMimeType);
   }
@@ -1074,7 +1081,7 @@ export default function Analise() {
 
           {/* ── Relatório APOLO ─────────────────────────────────────────── */}
           {hasAnalysis && analysis && (
-            <div className="bg-card border border-primary/30 rounded-xl overflow-hidden shadow-[0_0_24px_rgba(34,197,94,0.12)]">
+            <div ref={analysisRef} className="bg-card border border-primary/30 rounded-xl overflow-hidden shadow-[0_0_24px_rgba(34,197,94,0.12)]">
 
               {/* Print fixado — só aparece no fluxo de screenshot */}
               {screenshotPreviewUrl && (
