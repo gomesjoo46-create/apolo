@@ -1,0 +1,9 @@
+uploads = []
+generated = []
+
+[[outputs]]
+id = "VN72qfAaCEsMOhVJ6Cmel"
+uri = "file://apolo_backup.sql"
+type = "unspecified"
+title = "apolo_backup.sql"
+description = "Dump completo do banco PostgreSQL — estrutura + todos os registros. Importe no Neon ou Supabase com: psql <sua-url-de-conexao> < apolo_backup.sql"
