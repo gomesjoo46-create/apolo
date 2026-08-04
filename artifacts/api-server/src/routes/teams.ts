@@ -343,15 +343,22 @@ async function lookupPlayerStylesFromImage(
 // 2. Busca os jogadores no banco para confirmar estilos de jogo reais.
 // 3. Envia imagem + estilos confirmados para análise tática completa.
 router.post("/teams/analyze-from-image", async (req, res): Promise<void> => {
-  const { imageBase64, mimeType } = req.body as {
+  const { imageBase64, mimeType, benchImages } = req.body as {
     imageBase64?: string;
     mimeType?: string;
+    benchImages?: { imageBase64?: string; mimeType?: string }[];
   };
 
   if (!imageBase64 || typeof imageBase64 !== "string") {
     res.status(400).json({ error: "imageBase64 is required" });
     return;
   }
+
+  // Prints opcionais dos bancos de reservas (máx. 2)
+  const benches = (Array.isArray(benchImages) ? benchImages : [])
+    .filter(b => b?.imageBase64 && typeof b.imageBase64 === "string")
+    .slice(0, 2)
+    .map(b => ({ data: b.imageBase64 as string, mime: b.mimeType || "image/jpeg" }));
 
   const imgMime = (mimeType as string) || "image/jpeg";
   const knowledgeContext = buildKnowledgeContext();
@@ -363,7 +370,7 @@ router.post("/teams/analyze-from-image", async (req, res): Promise<void> => {
   // ── Etapa 1: identificação de jogadores ──────────────────────────────────────
   // Se há imagens de referência: identificação visual confiável (refs + OCR).
   // Se não há referências: OCR puro (copia texto da interface, sem usar conhecimento).
-  let visiblePlayers: { name: string; position: string; visibleStyle?: string }[] = [];
+  let visiblePlayers: { name: string; position: string; visibleStyle?: string; squad: "titular" | "reserva" }[] = [];
   let extractedFormation: string | null = null;
   try {
     type Part = { text: string } | { inlineData: { mimeType: string; data: string } };
@@ -377,32 +384,43 @@ router.post("/teams/analyze-from-image", async (req, res): Promise<void> => {
       }
     }
 
-    // Print do time a ser analisado
+    // Print do time titular
     parts.push({ inlineData: { mimeType: imgMime, data: imageBase64 } });
+    parts.push({ text: "⬆️ PRINT 1: TIME TITULAR" });
+
+    // Prints opcionais dos bancos de reservas
+    benches.forEach((b, i) => {
+      parts.push({ inlineData: { mimeType: b.mime, data: b.data } });
+      parts.push({ text: `⬆️ PRINT ${i + 2}: BANCO DE RESERVAS ${i + 1}` });
+    });
+
+    const squadFieldNote = `
+Cada jogador deve ter o campo "squad": "titular" se aparece no PRINT 1 (time titular), ou "reserva" se aparece em um print de banco de reservas.`;
 
     const extractPrompt = hasRefs
-      ? `⬆️ ESTE É O PRINT DO TIME A SER ANALISADO.
+      ? `⬆️ ESTES SÃO OS PRINTS DO TIME A SER ANALISADO (titular${benches.length > 0 ? " + reservas" : ""}).
 
-Acima você vê imagens de referência de jogadores cadastrados neste aplicativo, cada uma rotulada com o nome do jogador. Abaixo está o print do time no eFootball.
+Acima você vê imagens de referência de jogadores cadastrados neste aplicativo, cada uma rotulada com o nome do jogador. Em seguida estão os prints do time no eFootball, rotulados (PRINT 1 = titular, demais = bancos de reservas).
 
 TAREFA:
-1. Leia a formação do texto da interface do jogo.
-2. Para cada jogador visível no print, verifique se ele corresponde visualmente a alguma imagem de referência.
+1. Leia a formação do texto da interface do PRINT 1.
+2. Para cada jogador visível em qualquer print, verifique se ele corresponde visualmente a alguma imagem de referência.
    - Se houver correspondência visual clara e confiante → use o nome da referência.
    - Se não houver correspondência ou a confiança for baixa → leia o nome do texto escrito na interface.
    - Se não houver referência nem texto legível → omita esse jogador.
 3. NUNCA invente um nome sem base em referência visual ou texto legível na tela.
+${squadFieldNote}
 
 Retorne SOMENTE JSON válido (sem markdown):
 {
   "formation": "formação lida da tela ou null",
   "players": [
-    { "name": "nome do jogador", "position": "CF/SS/LWF/RWF/AMF/CMF/DMF/LMF/RMF/CB/LB/RB/GK", "visibleStyle": "estilo se visível na tela ou null", "source": "reference|ocr" }
+    { "name": "nome do jogador", "position": "CF/SS/LWF/RWF/AMF/CMF/DMF/LMF/RMF/CB/LB/RB/GK", "visibleStyle": "estilo se visível na tela ou null", "source": "reference|ocr", "squad": "titular|reserva" }
   ]
 }`
       : `Você é um sistema de OCR (leitura óptica de caracteres). Sua única função é copiar texto visível na tela — você NÃO tem conhecimento de futebol e NÃO reconhece pessoas.
 
-TAREFA: Leia a formação e os nomes escritos na interface desta captura de tela do jogo eFootball.
+TAREFA: Leia a formação e os nomes escritos na interface destas capturas de tela do jogo eFootball (PRINT 1 = time titular; prints seguintes, se houver, = bancos de reservas).
 
 REGRA ÚNICA E ABSOLUTA:
 Você está copiando PIXELS DE TEXTO, não identificando atletas. Trate cada nome como se fosse uma sequência aleatória de letras que você nunca viu antes. Copie os caracteres exatos que formam o texto na tela — nada mais.
@@ -414,12 +432,13 @@ PROIBIÇÕES (qualquer violação invalida toda a resposta):
 - PROIBIDO incluir qualquer jogador cujo nome não esteja 100% legível como texto na tela.
 
 SE TIVER DÚVIDA SOBRE UM NOME: omita esse jogador. É melhor retornar menos do que inventar.
+${squadFieldNote}
 
 Retorne SOMENTE JSON válido (sem markdown):
 {
   "formation": "formação lida da tela ou null",
   "players": [
-    { "name": "caracteres exatos do texto na tela", "position": "CF/SS/LWF/RWF/AMF/CMF/DMF/LMF/RMF/CB/LB/RB/GK", "visibleStyle": "texto do estilo se visível ou null" }
+    { "name": "caracteres exatos do texto na tela", "position": "CF/SS/LWF/RWF/AMF/CMF/DMF/LMF/RMF/CB/LB/RB/GK", "visibleStyle": "texto do estilo se visível ou null", "squad": "titular|reserva" }
   ]
 }`;
 
@@ -436,7 +455,7 @@ Retorne SOMENTE JSON válido (sem markdown):
     if (b1 !== -1 && b2 > b1) {
       const ext = JSON.parse(rawExtract.slice(b1, b2 + 1)) as {
         formation?: string | null;
-        players?: { name: string; position: string; visibleStyle?: string | null }[];
+        players?: { name: string; position: string; visibleStyle?: string | null; squad?: string }[];
       };
       extractedFormation = ext.formation ?? null;
       visiblePlayers = (ext.players ?? [])
@@ -445,6 +464,7 @@ Retorne SOMENTE JSON válido (sem markdown):
           name:         p.name.trim(),
           position:     p.position,
           visibleStyle: p.visibleStyle ?? undefined,
+          squad:        (p.squad === "reserva" ? "reserva" : "titular") as "titular" | "reserva",
         }));
     }
   } catch {
@@ -463,11 +483,14 @@ Retorne SOMENTE JSON válido (sem markdown):
       overall:     dbMatch?.overall  ?? null,
       playingStyle: p.visibleStyle ?? dbMatch?.playingStyle ?? null,
       dbConfirmed: !!dbMatch,
+      squad:       p.squad,
     };
   });
 
   const confirmedPlayers   = classifiedPlayers.filter(p => p.dbConfirmed);
   const unconfirmedPlayers = classifiedPlayers.filter(p => !p.dbConfirmed);
+  const confirmedStarters  = confirmedPlayers.filter(p => p.squad === "titular");
+  const confirmedReserves  = confirmedPlayers.filter(p => p.squad === "reserva");
 
   // Monta contexto APENAS com jogadores confirmados no banco — nomes não reconhecidos
   // são completamente omitidos do prompt para que a IA não os mencione nem invente contexto.
@@ -486,13 +509,27 @@ Retorne SOMENTE JSON válido (sem markdown):
     ? `\nATENÇÃO: ${unconfirmedPlayers.length} jogador(es) aparece(m) no print mas o nome não foi identificado no banco de dados. NÃO mencione nenhum nome para eles. Na análise, diga apenas que há jogadores não cadastrados e peça ao usuário para informar quem são.\n`
     : "";
 
+  const fmtLine = (p: typeof confirmedPlayers[number]) => {
+    const styleSource = p.playingStyle ? `[estilo: ${p.playingStyle}]` : "[estilo: NÃO CONFIRMADO]";
+    const ovr = p.overall ? ` OVR ${p.overall}` : "";
+    return `  - ${p.name} (${p.position})${ovr} ${styleSource}`;
+  };
+  const startersBlock = confirmedStarters.length > 0
+    ? `TIME TITULAR (confirmados no banco):\n${confirmedStarters.map(fmtLine).join("\n")}\n`
+    : "";
+  const reservesBlock = confirmedReserves.length > 0
+    ? `\nRESERVAS QUE O USUÁRIO JÁ POSSUI (confirmados no banco — disponíveis para troca):\n${confirmedReserves.map(fmtLine).join("\n")}\n`
+    : "";
+
   const playerBlock = playerContextLines.length > 0
-    ? `JOGADORES CONFIRMADOS NO BANCO:\n${playerContextLines.join("\n")}\n${unconfirmedNote}\n`
+    ? `${startersBlock}${reservesBlock}${unconfirmedNote}\n`
     : unconfirmedNote
       ? `(Nenhum jogador confirmado no banco ainda)\n${unconfirmedNote}\n`
       : "";
 
-  const prompt = `Você é APOLO. Está olhando para um print do time de um amigo no eFootball.
+  const hasReserves = confirmedReserves.length > 0;
+
+  const prompt = `Você é APOLO. Está olhando para prints do time de um amigo no eFootball (titular${benches.length > 0 ? " + bancos de reservas" : ""}).
 
 ${playerBlock}${knowledgeContext}
 
@@ -500,15 +537,18 @@ ${playerBlock}${knowledgeContext}
 1. OS ÚNICOS JOGADORES QUE EXISTEM SÃO OS LISTADOS ACIMA. Não existe nenhum outro.
 2. PROIBIDO mencionar qualquer nome de jogador que não esteja na lista acima. Zero exceções. Não mencione Koulibaly, James Rodríguez, Davies, Dest, Messi, Ronaldo, ou qualquer outro nome famoso que não esteja explicitamente na lista.
 3. Se há jogadores não cadastrados (indicado na nota de ATENÇÃO acima): diga apenas "há X jogadores no seu time que não estão cadastrados aqui — me diz quem são pra eu analisar o time completo". Não invente quem são.
-4. APENAS jogadores com [estilo visível] ou [estilo DB] têm estilo confirmado.
+4. APENAS jogadores com estilo entre colchetes têm estilo confirmado.
 5. Jogadores com [estilo: NÃO CONFIRMADO]: mencione o nome mas não atribua estilo.
 6. NUNCA diga "você precisa de Destruidor/Lateral Ofensivo/etc." sem confirmação do banco.
-7. NUNCA sugira que o usuário busque, use ou coloque um jogador específico no time — nem pelo nome, nem por estilo genérico. Soluções devem ser táticas (formação, posicionamento, ajuste de esquema), não indicações de jogadores.
+7. PROIBIDO sugerir jogador que o usuário NÃO possui (nomes de fora das listas acima). ${hasReserves
+    ? `Porém, os RESERVAS listados acima são do próprio usuário — USE-OS: toda solução deve ser uma troca concreta e nominal no formato "tire [titular X] e coloque [reserva Y] do seu banco", explicando por quê. Nunca descreva um problema de forma abstrata se existe um reserva listado que o resolva.`
+    : `Soluções devem ser táticas (formação, posicionamento, ajuste de esquema). Se o usuário enviar também os prints dos bancos de reservas, você poderá sugerir trocas concretas com jogadores que ele já tem.`}
 
 Tom: direto, frases curtas, linguagem cotidiana de quem joga o jogo.
 
 === O QUE FAZER ===
-Analise com base APENAS nos jogadores confirmados listados. Avalie cada setor de 1 a 10.
+Analise com base APENAS nos jogadores confirmados listados. Avalie cada setor de 1 a 10.${hasReserves ? `
+Para cada ponto fraco, verifique se algum RESERVA do usuário resolve — se sim, a solução DEVE nomear a troca exata (quem sai, quem entra do banco).` : ""}
 
 === FORMATO ===
 Só JSON válido. Sem markdown.
@@ -521,7 +561,7 @@ Só JSON válido. Sem markdown.
   "narrativaFortes": "2-3 frases sobre pontos fortes confirmados",
   "narrativaAtencao": "mencione jogadores não reconhecidos e peça confirmação do nome, além de outros pontos de atenção",
   "diagnosticos": [
-    {"sintoma": "o que acontece", "causa": "por que (só dados confirmados)", "solucao": "o que fazer"}
+    {"sintoma": "o que acontece", "causa": "por que (só dados confirmados)", "solucao": ${hasReserves ? `"troca concreta se houver reserva adequado: 'tire X, coloque Y do seu banco' — senão, ajuste tático"` : `"ajuste tático concreto"`}}
   ],
   "setores": {
     "ataque": {"nota": 7, "comentario": "frase específica"},
@@ -544,6 +584,7 @@ Só JSON válido. Sem markdown.
           role: "user",
           parts: [
             { inlineData: { mimeType: imgMime, data: imageBase64 } },
+            ...benches.map(b => ({ inlineData: { mimeType: b.mime, data: b.data } })),
             { text: prompt },
           ],
         }],
@@ -633,6 +674,7 @@ Só JSON válido. Sem markdown.
         position:    p.position,
         overall:     p.overall,
         playingStyle: p.playingStyle,
+        squad:       p.squad,
       })),
       // Nomes lidos da imagem mas não encontrados no banco — frontend pode perguntar ao usuário
       unconfirmedNames: unconfirmedPlayers.map(p => ({ name: p.name, position: p.position })),
@@ -750,7 +792,7 @@ Return ONLY the JSON object.`;
 
 // ── POST /api/teams/chat — conversa tática multi-turno com APOLO ─────────────
 router.post("/teams/chat", async (req, res): Promise<void> => {
-  const { playerIds, formation, history, message, userName, playerContext, imageBase64, imageMimeType } = req.body as {
+  const { playerIds, formation, history, message, userName, playerContext, imageBase64, imageMimeType, benchImages } = req.body as {
     playerIds?: number[];
     formation?: string;
     history?: { role: "user" | "model"; text: string }[];
@@ -759,6 +801,7 @@ router.post("/teams/chat", async (req, res): Promise<void> => {
     playerContext?: string;  // contexto pré-montado (fluxo de print via IA)
     imageBase64?: string;    // print do time — para o Gemini ver durante a conversa
     imageMimeType?: string;
+    benchImages?: { imageBase64?: string; mimeType?: string }[]; // prints dos bancos de reservas
   };
 
   if (!message?.trim()) {
@@ -835,11 +878,11 @@ PERSONALIDADE E TOM:
 - Varia o tamanho da resposta conforme o assunto: pergunta simples = resposta curta. Análise de time = pode desenvolver mais. Sem papo corrido desnecessário, mas sem cortar onde não devia.
 
 COMO RESPONDER:
-1. Se problema claro + estilos confirmados → diagnóstico direto + solução de formação, posição ou mudança tática concreta. NUNCA sugira buscar, comprar ou usar um jogador específico que não está no time atual.
+1. Se problema claro + estilos confirmados → diagnóstico direto + solução concreta. Se a lista acima tiver uma seção de RESERVAS, prefira sugerir uma troca nominal: "tire [titular X], coloque [reserva Y] do seu banco" — com o motivo. Senão, solução de formação, posição ou mudança tática.
 2. Se estilos faltam ou há jogadores não reconhecidos → aponta o que sabe, PERGUNTA o que precisa. Uma pergunta por vez.
-3. Sempre termina com algo que faz o cara querer continuar: uma mudança tática concreta OU uma pergunta que mostra que você quer entender o time.
+3. Sempre termina com algo que faz o cara querer continuar: uma mudança concreta OU uma pergunta que mostra que você quer entender o time.
 4. Sem bullet points — só papo corrido natural.
-5. NUNCA sugira um jogador para o usuário colocar no time, comprar, usar ou buscar — nem pelo nome, nem pela posição genérica como "precisas de um Destruidor". Foco total no time que o usuário já tem.
+5. NUNCA sugira um jogador que o usuário NÃO possui (fora da lista acima) — nem para comprar, buscar ou usar, nem por estilo genérico como "precisas de um Destruidor". Os RESERVAS listados são do usuário e PODEM (devem) ser sugeridos em trocas. Se não há reservas listados, foco total no time atual e convide o usuário a enviar também os prints dos bancos para você sugerir trocas.
 
 ${isInitMessage ? `
 ABERTURA DA CONVERSA:
@@ -865,7 +908,11 @@ O usuário acabou de enviar o print do time. Esta é a primeira mensagem.
             role: "user",
             parts: [
               { inlineData: { mimeType: imageMimeType || "image/jpeg", data: imageBase64 } },
-              { text: "Esta é a captura de tela do meu time no eFootball. Analise o que está visível." },
+              ...(Array.isArray(benchImages) ? benchImages : [])
+                .filter(b => b?.imageBase64 && typeof b.imageBase64 === "string")
+                .slice(0, 2)
+                .map(b => ({ inlineData: { mimeType: b.mimeType || "image/jpeg", data: b.imageBase64 as string } })),
+              { text: "Estas são as capturas de tela do meu time no eFootball (titular e, se houver mais imagens, meus bancos de reservas). Analise o que está visível." },
             ],
           },
           {

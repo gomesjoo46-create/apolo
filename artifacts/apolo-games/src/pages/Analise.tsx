@@ -64,6 +64,21 @@ interface AnalysisResult {
 
 interface ExtractedPlayer { name: string; position: string; }
 
+// Monta o contexto de jogadores para o chat, separando titulares e reservas
+// (o campo squad vem do backend quando prints dos bancos foram enviados).
+function buildSquadContext(players: Player[]): string {
+  type P = Player & { squad?: string; playingStyle?: string | null };
+  const fmt = (p: P) =>
+    `  - ${p.name} (${p.position}): OVR ${p.overall ?? "?"}${p.playingStyle ? ` [${p.playingStyle}]` : " [estilo: NÃO CONFIRMADO]"}`;
+  const withSquad = players as P[];
+  const starters = withSquad.filter(p => p.squad !== "reserva");
+  const reserves = withSquad.filter(p => p.squad === "reserva");
+  const parts: string[] = [];
+  if (starters.length > 0) parts.push(`TIME TITULAR:\n${starters.map(fmt).join("\n")}`);
+  if (reserves.length > 0) parts.push(`RESERVAS (bancos do usuário — disponíveis para troca):\n${reserves.map(fmt).join("\n")}`);
+  return parts.join("\n");
+}
+
 // ── Google Cloud TTS — Neural2 pt-BR via backend ─────────────────────────────
 //
 // Chama POST /api/tts → retorna base64 MP3 → decodifica via Web Audio API.
@@ -435,6 +450,9 @@ function PlayerSelector({
 // ── Screenshot upload modal ───────────────────────────────────────────────────
 // ── Screenshot upload modal — sends image directly to Gemini for full analysis ─
 // No DB player lookup. Gemini reads everything from the image itself.
+type UploadSlotKey = "titular" | "banco2" | "banco3";
+interface SlotImage { base64: string; mime: string; previewUrl: string }
+
 function ScreenshotUploadModal({
   open,
   onClose,
@@ -442,62 +460,102 @@ function ScreenshotUploadModal({
 }: {
   open: boolean;
   onClose: () => void;
-  onAnalyzed: (result: AnalysisResult, previewUrl: string | null, imageBase64: string | null, imageMimeType: string | null) => void;
+  onAnalyzed: (
+    result: AnalysisResult,
+    previewUrl: string | null,
+    imageBase64: string | null,
+    imageMimeType: string | null,
+    benchImages: { imageBase64: string; mimeType: string }[],
+  ) => void;
 }) {
-  const [dragging, setDragging] = useState(false);
-  const [loading, setLoading]   = useState(false);
-  const [error, setError]       = useState<string | null>(null);
-  const [ready, setReady]       = useState<AnalysisResult | null>(null);
-  // Preview URL of the uploaded image (object URL, revoked on close)
-  const [previewUrl, setPreviewUrl]     = useState<string | null>(null);
-  // Base64 + mime guardados para repassar ao chat
-  const [imageBase64, setImageBase64]   = useState<string | null>(null);
-  const [imageMimeType, setImageMimeType] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError]     = useState<string | null>(null);
+  const [ready, setReady]     = useState<AnalysisResult | null>(null);
+  const [slots, setSlots]     = useState<Partial<Record<UploadSlotKey, SlotImage>>>({});
+  const [activeSlot, setActiveSlot] = useState<UploadSlotKey>("titular");
   const fileRef = useRef<HTMLInputElement>(null);
 
-  function reset() {
-    setReady(null);
-    setError(null);
-    // Do NOT clear previewUrl here — keep showing the image while retrying
-  }
+  const SLOT_META: { key: UploadSlotKey; label: string; required: boolean }[] = [
+    { key: "titular", label: "Time Titular",  required: true  },
+    { key: "banco2",  label: "2º Elenco",     required: false },
+    { key: "banco3",  label: "3º Elenco",     required: false },
+  ];
 
   function fullReset() {
-    reset();
-    // Não revogar aqui — o pai pode ainda estar exibindo a imagem.
-    // O browser libera quando a página for descarregada.
-    setPreviewUrl(null);
-    setImageBase64(null);
-    setImageMimeType(null);
+    setReady(null);
+    setError(null);
+    setSlots(prev => {
+      // Revoga todas as preview URLs ao fechar sem confirmar
+      Object.values(prev).forEach(s => { if (s) URL.revokeObjectURL(s.previewUrl); });
+      return {};
+    });
+    setActiveSlot("titular");
   }
 
-  async function processFile(file: File) {
-    // Show image preview immediately before any async work
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
-    setPreviewUrl(URL.createObjectURL(file));
+  async function fileToSlot(file: File): Promise<SlotImage> {
+    const reader = new FileReader();
+    const base64 = await new Promise<string>((resolve, reject) => {
+      reader.onload  = () => resolve((reader.result as string).split(",")[1]);
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+    const mime = file.type && file.type.startsWith("image/") ? file.type : "image/jpeg";
+    return { base64, mime, previewUrl: URL.createObjectURL(file) };
+  }
 
+  async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const img = await fileToSlot(file);
+      setSlots(prev => {
+        const old = prev[activeSlot];
+        if (old) URL.revokeObjectURL(old.previewUrl);
+        return { ...prev, [activeSlot]: img };
+      });
+      setReady(null);
+      setError(null);
+    } catch {
+      setError("Não foi possível ler a imagem. Tente outro arquivo.");
+    }
+  }
+
+  function pickSlot(key: UploadSlotKey) {
+    setActiveSlot(key);
+    fileRef.current?.click();
+  }
+
+  function removeSlot(key: UploadSlotKey) {
+    setSlots(prev => {
+      const old = prev[key];
+      if (old) URL.revokeObjectURL(old.previewUrl);
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    setReady(null);
+  }
+
+  async function analyze() {
+    const titular = slots.titular;
+    if (!titular) return;
     setLoading(true);
     setReady(null);
     setError(null);
-
     try {
-      const reader = new FileReader();
-      const base64 = await new Promise<string>((resolve, reject) => {
-        reader.onload  = () => resolve((reader.result as string).split(",")[1]);
-        reader.onerror = reject;
-        reader.readAsDataURL(file);
-      });
-
-      // Determine MIME — fallback to jpeg for formats like HEIC
-      const mime = file.type && file.type.startsWith("image/") ? file.type : "image/jpeg";
-
-      // Guarda base64 + mime para repassar ao componente pai (usado no chat)
-      setImageBase64(base64);
-      setImageMimeType(mime);
+      const benchImages = [slots.banco2, slots.banco3]
+        .filter((s): s is SlotImage => !!s)
+        .map(s => ({ imageBase64: s.base64, mimeType: s.mime }));
 
       const resp = await fetch(api("/teams/analyze-from-image"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ imageBase64: base64, mimeType: mime }),
+        body: JSON.stringify({
+          imageBase64: titular.base64,
+          mimeType: titular.mime,
+          ...(benchImages.length > 0 ? { benchImages } : {}),
+        }),
       });
 
       if (!resp.ok) {
@@ -514,30 +572,30 @@ function ScreenshotUploadModal({
     }
   }
 
-  function handleDrop(e: React.DragEvent) {
-    e.preventDefault();
-    setDragging(false);
-    const file = e.dataTransfer.files[0];
-    if (file && file.type.startsWith("image/")) void processFile(file);
-  }
-
-  function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (file) void processFile(file);
-    // Reset input so same file can be re-selected after an error
-    e.target.value = "";
-  }
-
   function confirm() {
-    if (!ready) return;
-    onAnalyzed(ready, previewUrl, imageBase64, imageMimeType); // passa imagem completa para o pai
+    if (!ready || !slots.titular) return;
+    const benchImages = [slots.banco2, slots.banco3]
+      .filter((s): s is SlotImage => !!s)
+      .map(s => ({ imageBase64: s.base64, mimeType: s.mime }));
+    onAnalyzed(ready, slots.titular.previewUrl, slots.titular.base64, slots.titular.mime, benchImages);
     onClose();
-    fullReset();
+    // Não revoga previewUrl do titular — o pai ainda exibe. Revoga só as dos bancos.
+    setReady(null);
+    setError(null);
+    setSlots(prev => {
+      if (prev.banco2) URL.revokeObjectURL(prev.banco2.previewUrl);
+      if (prev.banco3) URL.revokeObjectURL(prev.banco3.previewUrl);
+      return {};
+    });
+    setActiveSlot("titular");
   }
+
+  const canAnalyze = !!slots.titular && !loading;
+  const benchCount = (slots.banco2 ? 1 : 0) + (slots.banco3 ? 1 : 0);
 
   return (
     <Dialog open={open} onOpenChange={v => { if (!v) { onClose(); fullReset(); } }}>
-      <DialogContent className="bg-card border-card-border text-foreground max-w-lg">
+      <DialogContent className="bg-card border-card-border text-foreground max-w-lg max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Camera className="w-5 h-5 text-primary" />
@@ -546,63 +604,74 @@ function ScreenshotUploadModal({
         </DialogHeader>
 
         <p className="text-sm text-muted-foreground -mt-1">
-          Envie uma captura de tela do seu time no eFootball. A IA lê a imagem e gera a análise tática completa.
+          Envie o print do <span className="text-white font-semibold">time titular</span> e, se quiser trocas
+          concretas com jogadores que você já tem, envie também o <span className="text-white font-semibold">2º e 3º elenco</span> (reservas).
         </p>
 
-        {/* ── Image preview — always shown once a file is selected ── */}
-        {previewUrl && (
-          <div className="relative rounded-xl overflow-hidden border border-card-border bg-black/40">
-            <img
-              src={previewUrl}
-              alt="Print enviado"
-              className="w-full max-h-52 object-contain"
-            />
-            {/* Loading overlay */}
-            {loading && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/60 backdrop-blur-sm">
-                <Loader2 className="w-8 h-8 animate-spin text-primary" />
-                <p className="text-xs font-semibold text-white">Gemini está lendo seu print…</p>
+        {/* ── Upload slots ── */}
+        <div className="space-y-2">
+          {SLOT_META.map(({ key, label, required }) => {
+            const img = slots[key];
+            return (
+              <div key={key} className={`flex items-center gap-3 rounded-xl border p-2.5 transition-colors
+                ${img ? "border-primary/40 bg-primary/5" : "border-card-border bg-black/20"}`}>
+                {img ? (
+                  <img src={img.previewUrl} alt={label} className="w-16 h-12 object-cover rounded-lg border border-card-border" />
+                ) : (
+                  <div className="w-16 h-12 rounded-lg bg-card-border/30 flex items-center justify-center">
+                    <Camera className="w-5 h-5 text-muted-foreground" />
+                  </div>
+                )}
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-semibold text-white">
+                    {label}
+                    {required
+                      ? <span className="ml-1.5 text-[10px] font-bold uppercase text-primary">obrigatório</span>
+                      : <span className="ml-1.5 text-[10px] uppercase text-muted-foreground">opcional</span>}
+                  </p>
+                  <p className="text-xs text-muted-foreground truncate">
+                    {img ? "Print carregado" : required ? "Tela dos 11 titulares" : "Tela do banco de reservas"}
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => pickSlot(key)} disabled={loading}>
+                    {img ? "Trocar" : "Enviar"}
+                  </Button>
+                  {img && (
+                    <button
+                      onClick={() => removeSlot(key)}
+                      disabled={loading}
+                      className="text-muted-foreground hover:text-red-400 text-lg leading-none px-1"
+                      aria-label={`Remover ${label}`}
+                    >×</button>
+                  )}
+                </div>
               </div>
+            );
+          })}
+        </div>
+
+        <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={e => void handleFileChange(e)} />
+
+        {/* ── Analyze button ── */}
+        {!ready && (
+          <Button className="w-full font-bold" disabled={!canAnalyze} onClick={() => void analyze()}>
+            {loading ? (
+              <span className="flex items-center gap-2">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                Gemini está lendo {1 + benchCount > 1 ? "seus prints" : "seu print"}…
+              </span>
+            ) : (
+              `Analisar Time${benchCount > 0 ? ` (+${benchCount} banco${benchCount > 1 ? "s" : ""})` : ""}`
             )}
-          </div>
+          </Button>
         )}
-
-        {/* ── Drop zone — shown when no image selected yet ── */}
-        {!previewUrl && (
-          <div
-            className={`relative border-2 border-dashed rounded-xl p-8 text-center transition-colors cursor-pointer
-              ${dragging ? "border-primary bg-primary/5" : "border-card-border hover:border-primary/40 hover:bg-card-border/20"}`}
-            onDragOver={e => { e.preventDefault(); setDragging(true); }}
-            onDragLeave={() => setDragging(false)}
-            onDrop={handleDrop}
-            onClick={() => fileRef.current?.click()}
-          >
-            <div className="flex flex-col items-center gap-3">
-              <div className="w-14 h-14 rounded-full bg-primary/10 flex items-center justify-center">
-                <Camera className="w-7 h-7 text-primary" />
-              </div>
-              <div>
-                <p className="font-semibold text-white">Arraste o print aqui</p>
-                <p className="text-sm text-muted-foreground mt-1">ou clique para selecionar</p>
-              </div>
-              <p className="text-xs text-muted-foreground">PNG, JPG, WEBP — tela do elenco ou squad builder</p>
-            </div>
-          </div>
-        )}
-
-        <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={handleFileChange} />
 
         {/* ── Error ── */}
         {error && !loading && (
           <div className="bg-destructive/10 border border-destructive/30 rounded-lg p-3 text-sm text-red-400">
             <p className="font-semibold mb-0.5">Erro ao analisar</p>
             <p className="leading-relaxed">{error}</p>
-            <button
-              className="mt-2 text-xs underline opacity-70 hover:opacity-100"
-              onClick={() => fileRef.current?.click()}
-            >
-              Tentar com outra imagem
-            </button>
           </div>
         )}
 
@@ -626,21 +695,14 @@ function ScreenshotUploadModal({
               )}
             </div>
             <div className="flex gap-3">
-              <Button variant="outline" size="sm" className="flex-1" onClick={() => { reset(); fileRef.current?.click(); }}>
-                Trocar Imagem
+              <Button variant="outline" size="sm" className="flex-1" onClick={() => setReady(null)}>
+                Ajustar Prints
               </Button>
               <Button size="sm" className="flex-1 font-bold" onClick={confirm}>
                 Ver Análise Completa
               </Button>
             </div>
           </div>
-        )}
-
-        {/* ── Retry button when no image yet and no loading ── */}
-        {previewUrl && !loading && !ready && !error && (
-          <Button variant="outline" size="sm" className="w-full" onClick={() => fileRef.current?.click()}>
-            Trocar Imagem
-          </Button>
         )}
       </DialogContent>
     </Dialog>
@@ -721,6 +783,7 @@ export default function Analise() {
   const [screenshotPreviewUrl, setScreenshotPreviewUrl]   = useState<string | null>(null);
   const [screenshotImageBase64, setScreenshotImageBase64] = useState<string | null>(null);
   const [screenshotMimeType, setScreenshotMimeType]       = useState<string | null>(null);
+  const [screenshotBenchImages, setScreenshotBenchImages] = useState<{ imageBase64: string; mimeType: string }[]>([]);
   const tts = useTTS();
 
   // ── Chat state ─────────────────────────────────────────────────────────────
@@ -774,9 +837,7 @@ export default function Analise() {
       // Fluxo de print: monta contexto de jogadores com estilos confirmados do banco
       const isScreenshotMode = selectedPlayers.length === 0 && !!screenshotAnalysis;
       const playerContext = isScreenshotMode && screenshotAnalysis?.players?.length
-        ? screenshotAnalysis.players
-            .map(p => `  - ${p.name} (${p.position}): OVR ${p.overall ?? "?"}${p.playingStyle ? ` [${p.playingStyle}]` : " [estilo: NÃO CONFIRMADO]"}`)
-            .join("\n")
+        ? buildSquadContext(screenshotAnalysis.players)
         : undefined;
 
       const resp = await fetch(api("/teams/chat"), {
@@ -792,6 +853,9 @@ export default function Analise() {
           // Passa o print para o Gemini poder ver o time durante a conversa
           ...(isScreenshotMode && screenshotImageBase64
             ? { imageBase64: screenshotImageBase64, imageMimeType: screenshotMimeType ?? "image/jpeg" }
+            : {}),
+          ...(isScreenshotMode && screenshotBenchImages.length > 0
+            ? { benchImages: screenshotBenchImages }
             : {}),
         }),
       });
@@ -850,11 +914,13 @@ export default function Analise() {
     previewUrl: string | null,
     imageBase64: string | null,
     imageMimeType: string | null,
+    benchImages: { imageBase64: string; mimeType: string }[],
   ) {
     setScreenshotAnalysis(result);
     setScreenshotPreviewUrl(previewUrl);
     setScreenshotImageBase64(imageBase64);
     setScreenshotMimeType(imageMimeType);
+    setScreenshotBenchImages(benchImages);
     if (result.formation) setFormation(result.formation);
     tts.stop();
     // Aguarda o Dialog fechar completamente (animação ~250ms) antes de rolar
@@ -864,7 +930,7 @@ export default function Analise() {
       analysisRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     }, 350);
     // Abre o chat automaticamente com greeting gerado pela IA
-    void openChatAfterAnalysis(result, imageBase64, imageMimeType);
+    void openChatAfterAnalysis(result, imageBase64, imageMimeType, benchImages);
   }
 
   // Abre o chat após print e busca o primeiro greeting da IA
@@ -872,16 +938,16 @@ export default function Analise() {
     result: AnalysisResult,
     imageBase64: string | null,
     imageMimeType: string | null,
+    benchImages: { imageBase64: string; mimeType: string }[],
   ) {
     const firstName = (user as { name?: string; username?: string } | null)?.name?.split(" ")[0]
                    ?? (user as { name?: string; username?: string } | null)?.username
                    ?? "";
 
-    // Monta contexto: jogadores confirmados no banco com estilos reais
+    // Monta contexto: jogadores confirmados no banco com estilos reais,
+    // separando titulares dos reservas (prints dos bancos)
     const confirmedLines = result.players?.length
-      ? result.players
-          .map(p => `  - ${p.name} (${p.position}): OVR ${p.overall ?? "?"}${p.playingStyle ? ` [${p.playingStyle}]` : " [estilo: NÃO CONFIRMADO]"}`)
-          .join("\n")
+      ? buildSquadContext(result.players)
       : "";
 
     // Jogadores não confirmados: passa SÓ a quantidade, nunca os nomes inventados
@@ -908,6 +974,7 @@ export default function Analise() {
           userName: firstName || undefined,
           ...(playerContext ? { playerContext } : {}),
           ...(imageBase64 ? { imageBase64, imageMimeType: imageMimeType ?? "image/jpeg" } : {}),
+          ...(benchImages.length > 0 ? { benchImages } : {}),
         }),
       });
       const data = await resp.json() as { response?: string; error?: string };
