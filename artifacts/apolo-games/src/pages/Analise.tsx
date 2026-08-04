@@ -492,32 +492,75 @@ function ScreenshotUploadModal({
     setActiveSlot("titular");
   }
 
+  // Redimensiona/comprime a imagem no aparelho antes de enviar.
+  // Motivos: prints de celular têm 5–15 MB; enviar em resolução total como
+  // base64 estoura a memória em aparelhos fracos, pode passar do limite do
+  // servidor (413) e demora demais em conexão lenta. Também converte HEIC
+  // (iPhone) para JPEG, que a IA aceita.
   async function fileToSlot(file: File): Promise<SlotImage> {
-    const reader = new FileReader();
-    const base64 = await new Promise<string>((resolve, reject) => {
-      reader.onload  = () => resolve((reader.result as string).split(",")[1]);
-      reader.onerror = reject;
-      reader.readAsDataURL(file);
-    });
-    const mime = file.type && file.type.startsWith("image/") ? file.type : "image/jpeg";
-    return { base64, mime, previewUrl: URL.createObjectURL(file) };
+    if (file.size > 30 * 1024 * 1024) {
+      throw new Error("Imagem muito grande (mais de 30 MB). Tire um print normal da tela do jogo.");
+    }
+    const MAX_DIM = 1600;
+    const objUrl = URL.createObjectURL(file);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const i = new Image();
+        i.onload  = () => resolve(i);
+        i.onerror = () => reject(new Error("decode"));
+        i.src = objUrl;
+      });
+      const scale = Math.min(1, MAX_DIM / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+      const w = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
+      const h = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("decode");
+      ctx.drawImage(img, 0, 0, w, h);
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+      const base64 = dataUrl.split(",")[1];
+      if (!base64) throw new Error("decode");
+      // Usa o data URL comprimido como preview — pequeno e sem risco de vazar object URLs
+      return { base64, mime: "image/jpeg", previewUrl: dataUrl };
+    } catch {
+      // Navegador não conseguiu decodificar (ex.: HEIC no Android).
+      // Fallback: envia o arquivo original SÓ se for formato aceito e pequeno.
+      const okTypes = ["image/jpeg", "image/png", "image/webp"];
+      if (okTypes.includes(file.type) && file.size <= 4 * 1024 * 1024) {
+        const reader = new FileReader();
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          reader.onload  = () => resolve(reader.result as string);
+          reader.onerror = () => reject(new Error("read"));
+          reader.readAsDataURL(file);
+        });
+        return { base64: dataUrl.split(",")[1], mime: file.type, previewUrl: dataUrl };
+      }
+      throw new Error("Seu aparelho não conseguiu processar essa imagem. Tente um print em JPG ou PNG (evite HEIC).");
+    } finally {
+      URL.revokeObjectURL(objUrl);
+    }
   }
+
+  const [reading, setReading] = useState(false);
 
   async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
+    setReading(true);
+    setError(null);
     try {
       const img = await fileToSlot(file);
-      setSlots(prev => {
-        const old = prev[activeSlot];
-        if (old) URL.revokeObjectURL(old.previewUrl);
-        return { ...prev, [activeSlot]: img };
-      });
+      setSlots(prev => ({ ...prev, [activeSlot]: img }));
       setReady(null);
-      setError(null);
-    } catch {
-      setError("Não foi possível ler a imagem. Tente outro arquivo.");
+    } catch (err) {
+      setError(err instanceof Error && err.message !== "read"
+        ? err.message
+        : "Não foi possível ler a imagem. Tente outro arquivo.");
+    } finally {
+      setReading(false);
     }
   }
 
@@ -548,17 +591,31 @@ function ScreenshotUploadModal({
         .filter((s): s is SlotImage => !!s)
         .map(s => ({ imageBase64: s.base64, mimeType: s.mime }));
 
-      const resp = await fetch(api("/teams/analyze-from-image"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          imageBase64: titular.base64,
-          mimeType: titular.mime,
-          ...(benchImages.length > 0 ? { benchImages } : {}),
-        }),
-      });
+      // Timeout explícito: em conexão lenta a requisição não pode ficar
+      // pendurada para sempre sem mensagem na tela.
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 120_000);
+
+      let resp: Response;
+      try {
+        resp = await fetch(api("/teams/analyze-from-image"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            imageBase64: titular.base64,
+            mimeType: titular.mime,
+            ...(benchImages.length > 0 ? { benchImages } : {}),
+          }),
+        });
+      } finally {
+        window.clearTimeout(timeoutId);
+      }
 
       if (!resp.ok) {
+        if (resp.status === 413) {
+          throw new Error("As imagens ficaram grandes demais para enviar. Remova um print e tente novamente.");
+        }
         const errBody = await resp.json().catch(() => ({})) as { error?: string };
         throw new Error(errBody.error ?? `Erro ${resp.status} — tente novamente`);
       }
@@ -566,7 +623,13 @@ function ScreenshotUploadModal({
       const result = await resp.json() as AnalysisResult;
       setReady(result);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Falha ao analisar imagem. Tente novamente.");
+      if (err instanceof DOMException && err.name === "AbortError") {
+        setError("A análise demorou demais — sua conexão pode estar lenta. Verifique a internet e tente de novo.");
+      } else if (err instanceof TypeError) {
+        setError("Falha de conexão ao enviar as imagens. Verifique sua internet e tente novamente.");
+      } else {
+        setError(err instanceof Error ? err.message : "Falha ao analisar imagem. Tente novamente.");
+      }
     } finally {
       setLoading(false);
     }
@@ -634,13 +697,13 @@ function ScreenshotUploadModal({
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
-                  <Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => pickSlot(key)} disabled={loading}>
+                  <Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => pickSlot(key)} disabled={loading || reading}>
                     {img ? "Trocar" : "Enviar"}
                   </Button>
                   {img && (
                     <button
                       onClick={() => removeSlot(key)}
-                      disabled={loading}
+                      disabled={loading || reading}
                       className="text-muted-foreground hover:text-red-400 text-lg leading-none px-1"
                       aria-label={`Remover ${label}`}
                     >×</button>
@@ -655,8 +718,13 @@ function ScreenshotUploadModal({
 
         {/* ── Analyze button ── */}
         {!ready && (
-          <Button className="w-full font-bold" disabled={!canAnalyze} onClick={() => void analyze()}>
-            {loading ? (
+          <Button className="w-full font-bold" disabled={!canAnalyze || reading} onClick={() => void analyze()}>
+            {reading ? (
+              <span className="flex items-center gap-2">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                Preparando imagem…
+              </span>
+            ) : loading ? (
               <span className="flex items-center gap-2">
                 <Loader2 className="w-4 h-4 animate-spin" />
                 Gemini está lendo {1 + benchCount > 1 ? "seus prints" : "seu print"}…
