@@ -10,8 +10,8 @@ function jwtSecret(): string {
   return process.env["SESSION_SECRET"] ?? "apolo-games-dev-secret";
 }
 
-function signToken(userId: number, username: string): string {
-  return jwt.sign({ userId, username }, jwtSecret(), { expiresIn: "30d" });
+function signToken(userId: number, username: string, role: string): string {
+  return jwt.sign({ userId, username, role }, jwtSecret(), { expiresIn: "30d" });
 }
 
 // ── POST /api/auth/register ───────────────────────────────────────────────
@@ -43,9 +43,9 @@ router.post("/auth/register", async (req: Request, res: Response): Promise<void>
   const [user] = await db
     .insert(usersTable)
     .values({ username: username.trim(), passwordHash })
-    .returning({ id: usersTable.id, username: usersTable.username });
+    .returning({ id: usersTable.id, username: usersTable.username, role: usersTable.role });
 
-  res.status(201).json({ token: signToken(user!.id, user!.username), user });
+  res.status(201).json({ token: signToken(user!.id, user!.username, user!.role), user });
 });
 
 // ── POST /api/auth/login ──────────────────────────────────────────────────
@@ -66,8 +66,8 @@ router.post("/auth/login", async (req: Request, res: Response): Promise<void> =>
   }
 
   res.json({
-    token: signToken(user.id, user.username),
-    user: { id: user.id, username: user.username },
+    token: signToken(user.id, user.username, user.role),
+    user: { id: user.id, username: user.username, role: user.role },
   });
 });
 
@@ -79,8 +79,8 @@ router.get("/auth/me", (req: Request, res: Response): void => {
     return;
   }
   try {
-    const payload = jwt.verify(header.slice(7), jwtSecret()) as { userId: number; username: string };
-    res.json({ user: { id: payload.userId, username: payload.username } });
+    const payload = jwt.verify(header.slice(7), jwtSecret()) as { userId: number; username: string; role?: string };
+    res.json({ user: { id: payload.userId, username: payload.username, role: payload.role ?? "user" } });
   } catch {
     res.status(401).json({ error: "Token inválido ou expirado" });
   }
@@ -88,7 +88,7 @@ router.get("/auth/me", (req: Request, res: Response): void => {
 
 // ── Auth middleware (exported for use in other routes) ─────────────────────
 export interface AuthRequest extends Request {
-  user: { userId: number; username: string };
+  user: { userId: number; username: string; role?: string };
 }
 
 export function requireAuth(req: Request, res: Response, next: NextFunction): void {

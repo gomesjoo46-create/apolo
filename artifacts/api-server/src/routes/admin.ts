@@ -1,25 +1,51 @@
 import { Router } from "express";
 import { eq, like, and, desc, count, sql } from "drizzle-orm";
 import bcrypt from "bcryptjs";
+import jwt from "jsonwebtoken";
 import { db, playersTable, playerCardsTable, cardSuggestionsTable, managersTable, usersTable, CARD_VARIANTS } from "@workspace/db";
 import { status as pesdbStatus, startPhase1, runPhase2Batch, stopScrape } from "../scripts/scrape-pesdb.js";
 
 const router = Router();
 
 // ── Admin auth middleware ──────────────────────────────────────────────────
-// All /api/admin/* routes require the X-Admin-Key header matching ADMIN_KEY.
-router.use("/admin", (req, res, next): void => {
+// All /api/admin/* routes require EITHER:
+//   1. X-Admin-Key header matching ADMIN_KEY (dono / chave master), OR
+//   2. Authorization: Bearer <JWT> of a user whose role is "admin".
+router.use("/admin", async (req, res, next): Promise<void> => {
   const adminKey = process.env["ADMIN_KEY"];
-  if (!adminKey) {
-    res.status(503).json({ error: "ADMIN_KEY not configured on the server" });
-    return;
-  }
+
+  // 1. Chave master
   const provided = req.headers["x-admin-key"];
-  if (!provided || provided !== adminKey) {
-    res.status(401).json({ error: "Unauthorized — invalid or missing X-Admin-Key" });
+  if (adminKey && provided && provided === adminKey) {
+    next();
     return;
   }
-  next();
+
+  // 2. Conta de usuário com papel admin (exige SESSION_SECRET real — sem fallback)
+  const sessionSecret = process.env["SESSION_SECRET"];
+  const header = req.headers["authorization"];
+  if (sessionSecret && header?.startsWith("Bearer ")) {
+    try {
+      const payload = jwt.verify(header.slice(7), sessionSecret) as {
+        userId: number; username: string; role?: string;
+      };
+      // Revalida o papel no banco a cada requisição — rebaixamento vale na hora
+      const [user] = await db
+        .select({ role: usersTable.role })
+        .from(usersTable)
+        .where(eq(usersTable.id, payload.userId));
+      if (user?.role === "admin") {
+        (req as typeof req & { adminUserId?: number }).adminUserId = payload.userId;
+        next();
+        return;
+      }
+    } catch {
+      // fall through to 401
+    }
+  }
+
+  res.status(401).json({ error: "Unauthorized — acesso restrito a administradores" });
+  return;
 });
 
 const API_FOOTBALL_BASE = "https://v3.football.api-sports.io";
@@ -883,7 +909,7 @@ router.post("/admin/restore-players", async (_req, res): Promise<void> => {
 // ── GET /api/admin/users ──────────────────────────────────────────────────────
 router.get("/admin/users", async (_req, res): Promise<void> => {
   const users = await db
-    .select({ id: usersTable.id, username: usersTable.username })
+    .select({ id: usersTable.id, username: usersTable.username, role: usersTable.role })
     .from(usersTable)
     .orderBy(usersTable.username);
   res.json({ users });
@@ -918,6 +944,30 @@ router.post("/admin/users", async (req, res): Promise<void> => {
     .values({ username: username.trim(), passwordHash })
     .returning({ id: usersTable.id, username: usersTable.username });
   res.status(201).json({ user });
+});
+
+// ── PATCH /api/admin/users/:id/role — promove/rebaixa administrador ──────────
+router.patch("/admin/users/:id/role", async (req, res): Promise<void> => {
+  const id = parseInt(req.params.id ?? "", 10);
+  const { role } = (req.body ?? {}) as { role?: string };
+  if (!id) { res.status(400).json({ error: "ID inválido" }); return; }
+  if (role !== "admin" && role !== "user") {
+    res.status(400).json({ error: 'role deve ser "admin" ou "user"' });
+    return;
+  }
+  // Admin logado por conta não pode rebaixar a si mesmo (evita se trancar fora)
+  const requesterId = (req as typeof req & { adminUserId?: number }).adminUserId;
+  if (role === "user" && requesterId === id) {
+    res.status(400).json({ error: "Você não pode remover sua própria permissão de administrador" });
+    return;
+  }
+  const [user] = await db
+    .update(usersTable)
+    .set({ role })
+    .where(eq(usersTable.id, id))
+    .returning({ id: usersTable.id, username: usersTable.username, role: usersTable.role });
+  if (!user) { res.status(404).json({ error: "Usuário não encontrado" }); return; }
+  res.json({ user });
 });
 
 // ── DELETE /api/admin/users/:id — remove usuário ─────────────────────────────

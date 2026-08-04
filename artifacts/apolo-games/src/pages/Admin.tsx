@@ -7,13 +7,17 @@ const STORAGE_KEY = "apolo_admin_key";
 function getStoredKey(): string { return localStorage.getItem(STORAGE_KEY) ?? ""; }
 function setStoredKey(k: string): void { localStorage.setItem(STORAGE_KEY, k); }
 
+// key pode ser a ADMIN_KEY master ou um token JWT de usuário admin (prefixo "jwt:")
 function adminFetch(path: string, key: string, init?: RequestInit) {
+  const authHeaders: Record<string, string> = key.startsWith("jwt:")
+    ? { Authorization: `Bearer ${key.slice(4)}` }
+    : { "X-Admin-Key": key };
   return fetch(api(path), {
     ...init,
     headers: {
       "Content-Type": "application/json",
       ...(init?.headers as Record<string, string> ?? {}),
-      "X-Admin-Key": key,
+      ...authHeaders,
     },
   });
 }
@@ -76,11 +80,14 @@ const STAT_LABELS: Record<StatField, string> = {
 // Auth screen
 // ────────────────────────────────────────────────────────────
 function AuthScreen({ onAuth }: { onAuth: (key: string) => void }) {
+  const [mode, setMode] = useState<"login" | "key">("login");
   const [value, setValue] = useState("");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [checking, setChecking] = useState(false);
 
-  async function handleSubmit(e: React.FormEvent) {
+  async function handleKeySubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!value.trim()) return;
     setChecking(true); setError("");
@@ -99,6 +106,35 @@ function AuthScreen({ onAuth }: { onAuth: (key: string) => void }) {
     }
   }
 
+  async function handleLoginSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!username.trim() || !password) return;
+    setChecking(true); setError("");
+    try {
+      const r = await fetch(api("/auth/login"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: username.trim(), password }),
+      });
+      const d = await r.json() as { token?: string; user?: { role?: string }; error?: string };
+      if (!r.ok || !d.token) {
+        setError(d.error ?? "Credenciais inválidas.");
+        return;
+      }
+      if (d.user?.role !== "admin") {
+        setError("Esta conta não tem permissão de administrador.");
+        return;
+      }
+      const stored = `jwt:${d.token}`;
+      setStoredKey(stored);
+      onAuth(stored);
+    } catch {
+      setError("Erro de conexão com o servidor.");
+    } finally {
+      setChecking(false);
+    }
+  }
+
   return (
     <div className="min-h-screen bg-gray-950 flex items-center justify-center p-4">
       <div className="w-full max-w-sm">
@@ -109,30 +145,75 @@ function AuthScreen({ onAuth }: { onAuth: (key: string) => void }) {
           <h1 className="text-xl font-bold text-white">APOLO GAMES — Admin</h1>
           <p className="text-sm text-gray-500 mt-1">Área restrita</p>
         </div>
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label className="text-xs text-gray-400 uppercase tracking-wide block mb-1.5">Chave de Admin</label>
-            <input
-              type="password"
-              value={value}
-              onChange={e => setValue(e.target.value)}
-              placeholder="Cole a ADMIN_KEY aqui"
-              className="w-full bg-gray-900 border border-gray-700 rounded-lg px-4 py-2.5 text-sm text-white focus:border-green-500 focus:outline-none"
-              autoFocus
-            />
-          </div>
-          {error && <p className="text-xs text-red-400">{error}</p>}
-          <button
-            type="submit"
-            disabled={checking || !value.trim()}
-            className="w-full py-2.5 bg-green-500 hover:bg-green-400 disabled:opacity-50 text-black text-sm font-bold rounded-lg transition-colors"
-          >
-            {checking ? "Verificando…" : "Entrar"}
+
+        <div className="flex mb-5 bg-gray-900 border border-gray-800 rounded-lg p-1">
+          <button type="button" onClick={() => { setMode("login"); setError(""); }}
+            className={`flex-1 py-1.5 text-xs font-semibold rounded-md transition-colors ${mode === "login" ? "bg-green-500 text-black" : "text-gray-400"}`}>
+            Conta de Admin
           </button>
-        </form>
-        <p className="text-center text-xs text-gray-600 mt-6">
-          A chave é a variável de ambiente <span className="font-mono">ADMIN_KEY</span> do servidor.
-        </p>
+          <button type="button" onClick={() => { setMode("key"); setError(""); }}
+            className={`flex-1 py-1.5 text-xs font-semibold rounded-md transition-colors ${mode === "key" ? "bg-green-500 text-black" : "text-gray-400"}`}>
+            Chave Master
+          </button>
+        </div>
+
+        {mode === "login" ? (
+          <form onSubmit={handleLoginSubmit} className="space-y-4">
+            <div>
+              <label className="text-xs text-gray-400 uppercase tracking-wide block mb-1.5">Usuário</label>
+              <input
+                type="text" value={username} onChange={e => setUsername(e.target.value)}
+                placeholder="Seu usuário"
+                className="w-full bg-gray-900 border border-gray-700 rounded-lg px-4 py-2.5 text-sm text-white focus:border-green-500 focus:outline-none"
+                autoFocus
+              />
+            </div>
+            <div>
+              <label className="text-xs text-gray-400 uppercase tracking-wide block mb-1.5">Senha</label>
+              <input
+                type="password" value={password} onChange={e => setPassword(e.target.value)}
+                placeholder="Sua senha"
+                className="w-full bg-gray-900 border border-gray-700 rounded-lg px-4 py-2.5 text-sm text-white focus:border-green-500 focus:outline-none"
+              />
+            </div>
+            {error && <p className="text-xs text-red-400">{error}</p>}
+            <button
+              type="submit"
+              disabled={checking || !username.trim() || !password}
+              className="w-full py-2.5 bg-green-500 hover:bg-green-400 disabled:opacity-50 text-black text-sm font-bold rounded-lg transition-colors"
+            >
+              {checking ? "Verificando…" : "Entrar"}
+            </button>
+            <p className="text-center text-xs text-gray-600">
+              Só contas promovidas a administrador conseguem entrar aqui.
+            </p>
+          </form>
+        ) : (
+          <form onSubmit={handleKeySubmit} className="space-y-4">
+            <div>
+              <label className="text-xs text-gray-400 uppercase tracking-wide block mb-1.5">Chave de Admin</label>
+              <input
+                type="password"
+                value={value}
+                onChange={e => setValue(e.target.value)}
+                placeholder="Cole a ADMIN_KEY aqui"
+                className="w-full bg-gray-900 border border-gray-700 rounded-lg px-4 py-2.5 text-sm text-white focus:border-green-500 focus:outline-none"
+                autoFocus
+              />
+            </div>
+            {error && <p className="text-xs text-red-400">{error}</p>}
+            <button
+              type="submit"
+              disabled={checking || !value.trim()}
+              className="w-full py-2.5 bg-green-500 hover:bg-green-400 disabled:opacity-50 text-black text-sm font-bold rounded-lg transition-colors"
+            >
+              {checking ? "Verificando…" : "Entrar"}
+            </button>
+            <p className="text-center text-xs text-gray-600">
+              A chave é a variável de ambiente <span className="font-mono">ADMIN_KEY</span> do servidor.
+            </p>
+          </form>
+        )}
       </div>
     </div>
   );
@@ -1292,7 +1373,7 @@ function UserFeedbackPanel({ adminKey }: { adminKey: string }) {
 // Users panel
 // ────────────────────────────────────────────────────────────
 function UsersPanel({ adminKey }: { adminKey: string }) {
-  const [users, setUsers] = useState<{ id: number; username: string }[]>([]);
+  const [users, setUsers] = useState<{ id: number; username: string; role?: string }[]>([]);
   const [loading, setLoading] = useState(true);
   const [newUsername, setNewUsername] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -1306,7 +1387,7 @@ function UsersPanel({ adminKey }: { adminKey: string }) {
   const load = useCallback(async () => {
     setLoading(true);
     const r = await adminFetch("/admin/users", adminKey);
-    const d = await r.json() as { users: { id: number; username: string }[] };
+    const d = await r.json() as { users: { id: number; username: string; role?: string }[] };
     setUsers(d.users ?? []);
     setLoading(false);
   }, [adminKey]);
@@ -1329,6 +1410,23 @@ function UsersPanel({ adminKey }: { adminKey: string }) {
     } finally {
       setCreating(false);
     }
+  }
+
+  async function toggleRole(id: number, username: string, currentRole?: string) {
+    const newRole = currentRole === "admin" ? "user" : "admin";
+    const verb = newRole === "admin" ? "promover a administrador" : "remover permissão de administrador de";
+    if (!confirm(`Deseja ${verb} "${username}"?`)) return;
+    setError(""); setSuccess("");
+    const r = await adminFetch(`/admin/users/${id}/role`, adminKey, {
+      method: "PATCH",
+      body: JSON.stringify({ role: newRole }),
+    });
+    const d = await r.json() as { user?: { username: string; role: string }; error?: string };
+    if (!r.ok) { setError(d.error ?? "Erro ao alterar permissão"); return; }
+    setSuccess(newRole === "admin"
+      ? `"${username}" agora é administrador e pode acessar esta área com o próprio login.`
+      : `"${username}" não é mais administrador.`);
+    void load();
   }
 
   async function deleteUser(id: number, username: string) {
@@ -1417,10 +1515,26 @@ function UsersPanel({ adminKey }: { adminKey: string }) {
               {users.map(u => (
                 <React.Fragment key={u.id}>
                   <tr className="hover:bg-gray-800/30 transition-colors">
-                    <td className="px-5 py-3 font-medium text-white">{u.username}</td>
+                    <td className="px-5 py-3 font-medium text-white">
+                      {u.username}
+                      {u.role === "admin" && (
+                        <span className="ml-2 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide bg-amber-500/15 text-amber-400 border border-amber-500/30 rounded">
+                          Admin
+                        </span>
+                      )}
+                    </td>
                     <td className="px-5 py-3 text-gray-600 font-mono text-xs">#{u.id}</td>
                     <td className="px-5 py-3 text-right">
                       <div className="flex items-center justify-end gap-2">
+                        <button
+                          onClick={() => void toggleRole(u.id, u.username, u.role)}
+                          className={`px-3 py-1 text-xs border rounded-lg transition-colors ${
+                            u.role === "admin"
+                              ? "border-amber-500/30 text-amber-400 hover:bg-amber-500/10"
+                              : "border-gray-600 text-gray-300 hover:bg-gray-700/40"
+                          }`}>
+                          {u.role === "admin" ? "Rebaixar" : "Promover"}
+                        </button>
                         <button
                           onClick={() => { setResetId(resetId === u.id ? null : u.id); setResetPwd(""); setError(""); setSuccess(""); }}
                           className="px-3 py-1 text-xs border border-blue-500/30 text-blue-400 hover:bg-blue-500/10 rounded-lg transition-colors">
