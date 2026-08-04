@@ -3,3 +3,4 @@
 - [DB position codes](db-positions.md) — only CF, CM, CB, GK exist in the players table; position grouping arrays must include these legacy codes alongside any extended codes
 - [Gemini JSON extraction](gemini-json.md) — use maxOutputTokens:8192 and extract JSON with raw.slice(firstBrace, lastBrace+1) to handle markdown wrappers and truncation
 - [Express body limit](express-body-limit.md) — base64 image uploads require express.json({limit:"20mb"}) in app.ts; default 100kb limit causes 413 PayloadTooLarge
+- [External hosting](external-hosting.md) — project is dual-mode (Replit dev vs Render/Neon prod): auto DB SSL, Gemini aceita GEMINI_API_KEY, api-server serve o frontend em produção; instruções em DEPLOY.md

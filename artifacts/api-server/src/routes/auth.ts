@@ -7,7 +7,16 @@ import { db, usersTable } from "@workspace/db";
 const router = Router();
 
 function jwtSecret(): string {
-  return process.env["SESSION_SECRET"] ?? "apolo-games-dev-secret";
+  const secret = process.env["SESSION_SECRET"];
+  if (!secret) {
+    if (process.env.NODE_ENV === "production") {
+      // Em produção externa (Render/Vercel) o segredo é obrigatório —
+      // sem ele os tokens seriam assinados com um valor conhecido.
+      throw new Error("SESSION_SECRET must be set in production.");
+    }
+    return "apolo-games-dev-secret";
+  }
+  return secret;
 }
 
 function signToken(userId: number, username: string, role: string): string {
