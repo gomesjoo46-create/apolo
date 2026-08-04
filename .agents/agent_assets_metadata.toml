@@ -7,3 +7,10 @@ uri = "file://apolo_backup.sql"
 type = "unspecified"
 title = "apolo_backup.sql"
 description = "Dump completo do banco PostgreSQL — estrutura + todos os registros. Importe no Neon ou Supabase com: psql <sua-url-de-conexao> < apolo_backup.sql"
+
+[[outputs]]
+id = "nhKkICXHvPUmzHr1Gkitk"
+uri = "file://apolo_backup_neon.sql"
+type = "unspecified"
+title = "apolo_backup_neon.sql"
+description = "Dump sem \\restrict e \\unrestrict — compatível com o SQL Editor do Neon e Supabase."
