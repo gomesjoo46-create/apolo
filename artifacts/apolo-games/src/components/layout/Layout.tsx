@@ -1,6 +1,7 @@
 import React, { useState, useCallback, useEffect } from "react";
 import { Sidebar } from "./Sidebar";
 import { InAppBrowserBanner } from "./InAppBrowserBanner";
+import { InstallBanner } from "./InstallBanner";
 import { Menu, Search, Bell, X, LineChart, Instagram } from "lucide-react";
 import { Link } from "wouter";
 import { useAuth } from "@/context/AuthContext";
@@ -131,6 +132,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
         <InAppBrowserBanner />
         <NotificationBar />
+        <InstallBanner />
 
         <main className="flex-1 overflow-auto">
           <div className="h-full flex flex-col">
