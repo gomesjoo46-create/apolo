@@ -2,19 +2,28 @@ import React, { useState } from "react";
 import { useGetFormations, getGetFormationsQueryKey } from "@workspace/api-client-react";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
-import { Search, Lightbulb, Target, ChevronRight, Loader2, BookOpen } from "lucide-react";
+import { Search, Lightbulb, Target, ChevronRight, Loader2, BookOpen, PlayCircle } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 
 const BASE_URL = import.meta.env.BASE_URL ?? "/";
 const api = (path: string) => `${BASE_URL}api${path}`;
 
 interface EstiloPosicao { posicao: string; estilo: string; motivo: string; }
+interface VideoRec {
+  platform: "youtube" | "tiktok";
+  url: string;
+  titulo: string;
+  autor: string;
+  motivo: string;
+  thumb: string;
+}
 interface TacticalResult {
   formacaoRecomendada: string;
   motivoFormacao: string;
   estilosPorPosicao: EstiloPosicao[];
   dicasTaticas: string[];
   resumo: string;
+  videos?: VideoRec[];
 }
 
 const EXEMPLOS = [
@@ -174,6 +183,39 @@ export default function Formacoes() {
               </div>
             )}
 
+
+            {/* Vídeos recomendados */}
+            {(result.videos?.length ?? 0) > 0 && (
+              <div className="bg-card border border-card-border rounded-xl p-5">
+                <div className="flex items-center gap-2 mb-3">
+                  <PlayCircle className="w-4 h-4 text-primary" />
+                  <span className="font-semibold text-white text-sm">Vídeos Recomendados</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {result.videos!.map((v, i) => (
+                    <a key={i} href={v.url} target="_blank" rel="noopener noreferrer"
+                      className="group border border-card-border rounded-lg overflow-hidden hover:border-primary/50 transition-colors bg-background">
+                      <div className="relative aspect-video bg-card-border/20">
+                        <img src={v.thumb.startsWith("/api/") ? api(v.thumb.slice(4)) : v.thumb} alt={v.titulo} loading="lazy"
+                          className="w-full h-full object-cover"
+                          onError={e => { (e.currentTarget.parentElement!.parentElement as HTMLElement).style.display = "none"; }} />
+                        <span className={`absolute top-2 left-2 text-[10px] font-bold uppercase px-2 py-0.5 rounded ${v.platform === "youtube" ? "bg-red-600 text-white" : "bg-black text-white border border-white/30"}`}>
+                          {v.platform === "youtube" ? "YouTube" : "TikTok"}
+                        </span>
+                        <span className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity bg-black/40">
+                          <PlayCircle className="w-10 h-10 text-white" />
+                        </span>
+                      </div>
+                      <div className="p-3 space-y-1">
+                        <p className="text-xs font-semibold text-white line-clamp-2">{v.titulo}</p>
+                        {v.autor && <p className="text-[10px] text-muted-foreground">{v.autor}</p>}
+                        {v.motivo && <p className="text-[10px] text-primary/90 leading-snug">{v.motivo}</p>}
+                      </div>
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <button onClick={() => { setResult(null); setDescricao(""); }}
               className="w-full py-2 rounded-lg border border-card-border text-muted-foreground hover:text-white hover:border-primary/40 text-sm transition-colors">
